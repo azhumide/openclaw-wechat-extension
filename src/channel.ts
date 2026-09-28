@@ -11,9 +11,9 @@ import {
 } from "openclaw/plugin-sdk/channel-message";
 import {
     getWechatRuntime,
-    isBridgeConnected,
     resolveWechatRecentDirectChatKeyForSender,
 } from "./runtime.js";
+import { hasLiveWechatBridgeClient } from "./bridge-runtime.js";
 import { resolveWechatExtensionConfig } from "./config.js";
 import {
     inferWechatRouteTargetChatType,
@@ -247,7 +247,7 @@ export const wechatPlugin: ChannelPlugin<any> = {
     configSchema: wechatChannelConfigSchema,
     gateway: {
         startAccount: async (ctx) => {
-            if (isBridgeConnected()) {
+            if (hasLiveWechatBridgeClient()) {
                 ctx.log?.info(`WeChat channel ${ctx.accountId} 已启动，桥接已连接。`);
             } else {
                 ctx.log?.info(`WeChat channel ${ctx.accountId} 已启动，等待桥接连接。`);
@@ -263,7 +263,7 @@ export const wechatPlugin: ChannelPlugin<any> = {
             return {
                 configured: snapshot.configured ?? true,
                 running: snapshot.running ?? true,
-                connected: isBridgeConnected(),
+                connected: hasLiveWechatBridgeClient(),
                 mode: snapshot.mode ?? WECHAT_CHANNEL_MODE,
                 lastStartAt: snapshot.lastStartAt ?? null,
                 lastStopAt: snapshot.lastStopAt ?? null,
@@ -282,7 +282,7 @@ export const wechatPlugin: ChannelPlugin<any> = {
                 enabled: account.enabled,
                 configured: true,
                 running: true,
-                connected: isBridgeConnected(),
+                connected: hasLiveWechatBridgeClient(),
                 mode: WECHAT_CHANNEL_MODE,
             };
         },
