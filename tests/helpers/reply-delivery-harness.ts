@@ -39,6 +39,15 @@ export const dispatchChannelInboundTurn = async (params) => {
 
 // 其余 SDK 导出：纯媒体场景用不到交互式菜单，给最小可用替身即可。
 export const interactiveReplyToPresentation = () => undefined;
+export const legacyInteractiveReplyToPresentation = () => undefined;
+export const finalizeInboundContext = passthroughFn;
+export class PlatformMessageNotDispatchedError extends Error {
+    constructor(message, options) {
+        super(message, options);
+        this.name = "PlatformMessageNotDispatchedError";
+        this.retryable = !(options && options.retryable === false);
+    }
+}
 export const normalizeMessagePresentation = passthrough;
 export const resolveMessagePresentationButtonAction = () => undefined;
 export const resolveMessagePresentationOptionAction = () => undefined;

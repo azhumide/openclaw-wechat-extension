@@ -1,5 +1,7 @@
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 import { dispatchChannelInboundTurn } from "openclaw/plugin-sdk/channel-inbound";
+// 官方 reply-runtime 子路径（官方渠道同款直连；弃用面 runtime.channel.reply.* 已移出本插件）。
+import { finalizeInboundContext } from "openclaw/plugin-sdk/reply-runtime";
 import { resolveWechatExtensionConfig } from "./config.js";
 import type { WechatInboundContext } from "./inbound-context.js";
 import { createWechatReplyFinalBuffer } from "./reply-final-buffer.js";
@@ -374,9 +376,12 @@ export async function dispatchWechatReplyForInbound(params: {
         return flushed ? deliveredResult : undefined;
     };
 
-    const baseDispatcher = runtime.channel.reply.createReplyDispatcherWithTyping({
-        onTyping: async () => { },
-    } as any);
+    // 旧的 `runtime.channel.reply.createReplyDispatcherWithTyping` 面已进官方弃用名单，
+    // 且原用法有误：`...baseDispatcher` 摊平的是 { dispatcher, replyOptions, markDispatchIdle,
+    // markRunComplete } —— 四个都不是 ChannelTurnDispatcherOptions 的合法键（合法形状是
+    // ReplyDispatcherWithTypingOptions 的字段），核心侧其实一个都没消费。
+    // 迁移后不再自行构造 dispatcher：不传 dispatcherOptions 时核心按默认派发管线执行，
+    // 与官方 feishu/matrix 等渠道的用法一致。
 
     const dispatchTurn = await dispatchChannelInboundTurn({
         cfg,
@@ -386,7 +391,11 @@ export async function dispatchWechatReplyForInbound(params: {
             agentId: "main",
             sessionKey,
         },
-        ctxPayload: runtime.channel.reply.finalizeInboundContext(ctx) as any,
+        ctxPayload: finalizeInboundContext(ctx) as any,
+        // DB 启动检查期记录会拒绝；官方渠道用这个退避重试让慢启动期间的消息不丢。
+        sessionInitRetry: {
+            delaysMs: [250, 1_000, 2_500],
+        },
         record: {
             updateLastRoute: {
                 sessionKey,
@@ -404,7 +413,7 @@ export async function dispatchWechatReplyForInbound(params: {
         // 标准 direct 分支（路径 ②）：核心在调用本回调前已完成 payload 准备并跑过
         // `message_sending`，所以 `message_sending` 的唯一拥有者是核心。
         // 原用的 provider funnel 是官方定义的 "exceptional" 路径，会跳过核心钩子，
-        // 并要求插件自行履行三项义务（授权断言 / 派发提交 / 绑定待决投递）——
+        // 并要求插件自行履行三项义务（授权发送断言 / 派发提交 / 绑定待决投递）——
         // 本插件一项未履行，故改走标准分支。
         delivery: {
             deliver: deliverWechatReply,
@@ -413,9 +422,6 @@ export async function dispatchWechatReplyForInbound(params: {
                     `[WeChat] Reply delivery failed session=${sessionKey} err=${String(err)}`,
                 );
             },
-        },
-        dispatcherOptions: {
-            ...baseDispatcher,
         },
         replyOptions: {
             sourceReplyDeliveryMode: "automatic",

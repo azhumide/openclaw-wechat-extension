@@ -5,6 +5,7 @@ import {
     getWechatRuntime,
     sendToBridge,
 } from "./runtime.js";
+import { PlatformMessageNotDispatchedError } from "openclaw/plugin-sdk/error-runtime";
 import { redactWechatWxids } from "./redaction.js";
 import { summarizeWechatTextForLog } from "./text.js";
 import { uploadWechatLocalMediaToBridge } from "./bridge-media.js";
@@ -121,7 +122,18 @@ export async function sendWechatOutboundText({
     const sent = sendToBridge(buildWechatOutboundFrame("outbound_text", payload));
     if (!sent.ok) {
         console.error(`[WeChat] sendText failed: ${sent.error}`);
-        return { ok: false, error: new Error(sent.error), channel: "wechat", messageId: "" };
+        // 发送前已证明「未派出」（无活连接 / socket.send 抛错，没有任何字节进入连接）。
+        // 标记为 PlatformMessageNotDispatchedError（retryable），核心据此知道这不是
+        // 「结果不明」的发送，重放安全；桥接恢复后可被恢复队列重投。
+        return {
+            ok: false,
+            error: new PlatformMessageNotDispatchedError(String(sent.error), {
+                cause: new Error(String(sent.error)),
+                retryable: true,
+            }),
+            channel: "wechat",
+            messageId: "",
+        };
     }
     return { ok: true, channel: "wechat", messageId: `msg-${Date.now()}` };
 }
@@ -179,9 +191,15 @@ export async function sendWechatOutboundMedia({
                 runtime?.logger?.warn?.(
                     `[WeChat] ${errorMessage}`,
                 );
+                // 确定性本地发送前拒绝（文件不存在）：未派出、且非「结果不明」。
+                // 按官方文档的 permanent local preflight rejection 语义传 retryable:false
+                // —— 不自动重试，直到文件/配置被人工修正。
                 return {
                     ok: false,
-                    error: new Error(errorMessage),
+                    error: new PlatformMessageNotDispatchedError(errorMessage, {
+                        cause: new Error(errorMessage),
+                        retryable: false,
+                    }),
                     channel: "wechat",
                     messageId: "",
                 };
@@ -250,7 +268,16 @@ export async function sendWechatOutboundMedia({
                     const textSent = sendToBridge(buildWechatOutboundFrame("outbound_text", textPayload));
                     if (!textSent.ok) {
                         console.error(`[WeChat] sendText fallback after staged-image suppression failed: ${textSent.error}`);
-                        return { ok: false, error: new Error(textSent.error), channel: "wechat", messageId: "" };
+                        // 同上：发送前证明未派出 → 带标记返回，重放安全。
+                        return {
+                            ok: false,
+                            error: new PlatformMessageNotDispatchedError(String(textSent.error), {
+                                cause: new Error(String(textSent.error)),
+                                retryable: true,
+                            }),
+                            channel: "wechat",
+                            messageId: "",
+                        };
                     }
                 }
                 return { ok: true, channel: "wechat", messageId: `msg-${Date.now()}` };
@@ -300,7 +327,16 @@ export async function sendWechatOutboundMedia({
                 releaseWechatOutboundMediaDedup(outboundMediaDedupKey);
             }
             console.error(`[WeChat] sendMedia failed: ${sent.error}`);
-            return { ok: false, error: new Error(sent.error), channel: "wechat", messageId: "" };
+            // 发送前已证明「未派出」——标记后可安全重放，不再算「结果不明」。
+            return {
+                ok: false,
+                error: new PlatformMessageNotDispatchedError(String(sent.error), {
+                    cause: new Error(String(sent.error)),
+                    retryable: true,
+                }),
+                channel: "wechat",
+                messageId: "",
+            };
         }
         if (imageVariantKey) {
             rememberWechatOutboundImageVariant(

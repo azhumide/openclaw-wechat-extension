@@ -1,5 +1,7 @@
 import {
-    interactiveReplyToPresentation,
+    // 官方 legacy 桥：仅把旧式 InteractiveReply payload 转成 MessagePresentation。
+    // 不用带 @deprecated 的旧别名（官方移除观察名单会按零读者条件拆除）。
+    legacyInteractiveReplyToPresentation,
     normalizeMessagePresentation,
     resolveMessagePresentationButtonAction,
     resolveMessagePresentationOptionAction,
@@ -24,7 +26,7 @@ export function renderWechatInteractiveFallback(params: {
     let presentation: MessagePresentation | undefined = normalizeMessagePresentation(params.payload?.presentation);
     if (!presentation && params.payload?.interactive) {
         presentation = normalizeMessagePresentation(
-            interactiveReplyToPresentation(params.payload.interactive),
+            legacyInteractiveReplyToPresentation(params.payload.interactive),
         );
     }
     if (!presentation) return undefined;
