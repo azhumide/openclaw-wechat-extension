@@ -68,6 +68,17 @@ export function buildWechatInboundContext(params: {
     const sessionKey = `agent:main:wechat:${chatType}:${sessionChatKey}`;
     const mediaPath = params.media.mediaPath;
     const mediaType = params.media.mediaType;
+    // Durable media reference for message facts: prefer the core-store URI
+    // (`media://inbound/<id>`, persisted by resolveWechatInboundMedia). It never
+    // expires, survives transcript redaction, and is served by the gateway's
+    // authenticated media route. The bridge URL is signed and short-lived, so it
+    // only remains as a fallback when no store copy was persisted.
+    const mediaUri = params.media.mediaUri;
+    const bridgeMediaUrl =
+        media && typeof media.path === "string" && media.path.startsWith("http")
+            ? media.path
+            : undefined;
+    const durableMediaUrl = mediaUri ?? bridgeMediaUrl;
     const commandText = content || "";
     const isTextSlashCommand = commandText.trimStart().startsWith("/");
     const commandAuthorized = isTextSlashCommand && isMaster;
@@ -177,8 +188,8 @@ export function buildWechatInboundContext(params: {
         MediaType: mediaType,
         mediaPaths: mediaPath ? [mediaPath] : undefined,
         MediaPaths: mediaPath ? [mediaPath] : undefined,
-        mediaUrls: (media && typeof media.path === "string" && media.path.startsWith("http")) ? [media.path] : undefined,
-        MediaUrls: (media && typeof media.path === "string" && media.path.startsWith("http")) ? [media.path] : undefined,
+        mediaUrls: durableMediaUrl ? [durableMediaUrl] : undefined,
+        MediaUrls: durableMediaUrl ? [durableMediaUrl] : undefined,
         mediaTypes: mediaType ? [mediaType] : undefined,
         MediaTypes: mediaType ? [mediaType] : undefined,
         images: mediaPath && mediaType?.startsWith("image/") ? [mediaPath] : undefined,

@@ -8,7 +8,7 @@ import { consumeWechatInteractiveReply, enqueueWechatInboundToolAuth } from "./r
 import { maybeHandleWechatBlockedSkillIntent } from "./blocked-skill-intent.js";
 
 export const WECHAT_EXTENSION_BUILD_MARKER =
-    "wechat-announce-final-text-direct-20260703";
+    "wechat-media-core-store-20261013";
 
 export async function handleInboundMessage(api: OpenClawPluginApi, body: any): Promise<void> {
     const logBody = { ...body };

@@ -10,7 +10,126 @@ const WECHAT_MEDIA_DEDUP_SAMPLE_BYTES = 128 * 1024;
 export type WechatInboundMediaResolution = {
     mediaPath?: string;
     mediaType?: string;
+    /**
+     * Canonical core media-store reference (`media://inbound/<id>`) for the persisted copy.
+     * Chat history and the Control UI load this through the authenticated gateway route;
+     * unlike bridge signed URLs it never expires and survives transcript redaction.
+     */
+    mediaUri?: string;
 };
+
+/** Bounded by the bridge's own 25 MiB transfer ceiling (aibot upload pipeline). */
+const WECHAT_INBOUND_STORE_MAX_BYTES = 25 * 1024 * 1024;
+
+/**
+ * Persists a copy of inbound media into the core media store and returns its
+ * canonical `media://inbound/<id>` URI.
+ *
+ * Bridge download URLs are signed, expire within minutes, and carry a `sig=`
+ * query value the transcript redaction masks — the combination leaves every
+ * history image broken ("Cannot load this image") in the Control UI. The core
+ * store is the location the gateway serves chat media from, so persisting the
+ * bytes there removes the bridge URL from the durable path entirely.
+ *
+ * Failures are non-fatal: the caller keeps the current behaviour for that
+ * message instead of dropping the media.
+ */
+export async function persistWechatInboundMediaToStore(params: {
+    buffer: Buffer;
+    contentType?: string;
+    originalFilename?: string;
+    logger?: OpenClawPluginApi["logger"];
+}): Promise<{ uri?: string; storePath?: string }> {
+    try {
+        if (!params.buffer || params.buffer.byteLength === 0) {
+            return {};
+        }
+        // Resolve through the plugin SDK loader so the same module instance
+        // serving chat media writes the copy (import matches the plugin's other
+        // SDK imports; a resolution failure degrades to bridge-URL behaviour).
+        const { saveMediaBuffer } = (await import("openclaw/plugin-sdk/media-store")) as any;
+        const saved = await saveMediaBuffer(
+            params.buffer,
+            params.contentType || "application/octet-stream",
+            "inbound",
+            WECHAT_INBOUND_STORE_MAX_BYTES,
+            params.originalFilename,
+        );
+        if (!saved?.id || !saved?.path) {
+            return {};
+        }
+        // Same encoding the Telegram plugin uses for its canonical inbound URIs.
+        const uri = `media://inbound/${encodeURIComponent(String(saved.id))}`;
+        params.logger?.info?.(
+            `[WeChat] Persisted inbound media to core store: ${uri} bytes=${params.buffer.byteLength}`,
+        );
+        return {
+            uri,
+            storePath: String(saved.path),
+        };
+    } catch (err: any) {
+        params.logger?.warn?.(
+            `[WeChat] Failed to persist inbound media to core store: ${err?.message || err}`,
+        );
+        return {};
+    }
+}
+
+/**
+ * Persists an already-downloaded local file into the core media store.
+ * Reads through a bounded stat first so oversized transfers cannot buffer
+ * the whole file just to be rejected.
+ */
+export async function persistWechatInboundFileToStore(params: {
+    filePath: string;
+    contentType?: string;
+    originalFilename?: string;
+    logger?: OpenClawPluginApi["logger"];
+}): Promise<{ uri?: string; storePath?: string }> {
+    try {
+        const stat = await fs.promises.stat(params.filePath);
+        if (!stat.isFile() || stat.size <= 0 || stat.size > WECHAT_INBOUND_STORE_MAX_BYTES) {
+            return {};
+        }
+        const buffer = await fs.promises.readFile(params.filePath);
+        return await persistWechatInboundMediaToStore({
+            buffer,
+            contentType: params.contentType,
+            originalFilename: params.originalFilename,
+            logger: params.logger,
+        });
+    } catch {
+        return {};
+    }
+}
+
+let mediaStoreProbeLogged = false;
+
+/**
+ * Activation probe: resolves the core media-store module once at registration
+ * so the gateway log proves the SDK bridge is live before any message flows.
+ * Resolution failures stay non-fatal (media persistence degrades to the
+ * previous bridge-URL behaviour for that message).
+ */
+export function probeWechatMediaStoreImport(
+    logger?: OpenClawPluginApi["logger"],
+): void {
+    if (mediaStoreProbeLogged) {
+        return;
+    }
+    mediaStoreProbeLogged = true;
+    void import("openclaw/plugin-sdk/media-store")
+        .then((mod: any) => {
+            logger?.info?.(
+                `[WeChat] media-store bridge ready: saveMediaBuffer=${typeof mod?.saveMediaBuffer}`,
+            );
+        })
+        .catch((err: any) => {
+            logger?.warn?.(
+                `[WeChat] media-store bridge unavailable: ${err?.message || err}`,
+            );
+        });
+}
 
 /**
  * 获取 OpenClaw 允许的临时目录，确保媒体文件不会因为路径安全策略被拦截
@@ -51,9 +170,16 @@ export async function resolveWechatInboundMedia(params: {
             const tmpDir = getAllowedWechatTmpDir(cfg, logger);
             const dest = path.join(tmpDir, filename);
             fs.writeFileSync(dest, buffer);
+            const persisted = await persistWechatInboundMediaToStore({
+                buffer,
+                contentType: media.mime,
+                originalFilename: media.name,
+                logger,
+            });
             return {
                 mediaPath: dest,
                 mediaType: media.mime || "application/octet-stream",
+                mediaUri: persisted.uri,
             };
         }
 
@@ -68,18 +194,32 @@ export async function resolveWechatInboundMedia(params: {
                 if (response.ok) {
                     const buffer = Buffer.from(await response.arrayBuffer());
                     fs.writeFileSync(dest, buffer);
+                    const persisted = await persistWechatInboundMediaToStore({
+                        buffer,
+                        contentType: media.mime || response.headers.get("content-type") || undefined,
+                        originalFilename: media.name,
+                        logger,
+                    });
                     return {
                         mediaPath: dest,
                         mediaType: media.mime || response.headers.get("content-type") || "application/octet-stream",
+                        mediaUri: persisted.uri,
                     };
                 }
                 logger.error(`[WeChat] Failed to download remote media: ${response.statusText}`);
                 return {};
             }
 
+            const persisted = await persistWechatInboundFileToStore({
+                filePath: media.path,
+                contentType: media.mime,
+                originalFilename: media.name || path.basename(media.path),
+                logger,
+            });
             return {
                 mediaPath: media.path,
                 mediaType: media.mime || "application/octet-stream",
+                mediaUri: persisted.uri,
             };
         }
     } catch (err: any) {

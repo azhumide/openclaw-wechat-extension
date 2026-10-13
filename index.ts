@@ -20,6 +20,7 @@ import {
     handleInboundMessage,
     WECHAT_EXTENSION_BUILD_MARKER,
 } from "./src/inbound-handler.js";
+import { probeWechatMediaStoreImport } from "./src/media.js";
 import {
     resolveWechatContextBody,
     resolveWechatContextSenderId,
@@ -99,6 +100,7 @@ const plugin = {
             setWechatRuntime(api.runtime);
 
             bindApiHandlers();
+            probeWechatMediaStoreImport(api.logger);
 
             maybeTriggerWechatBridgeStart(api, "plugin register", triggerBridgeStart);
             sharedState.registering = false;
