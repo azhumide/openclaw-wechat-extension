@@ -78,7 +78,24 @@ export function buildWechatInboundContext(params: {
         media && typeof media.path === "string" && media.path.startsWith("http")
             ? media.path
             : undefined;
-    const durableMediaUrl = mediaUri ?? bridgeMediaUrl;
+    // Only the core-store URI may reach the transcript.
+    //
+    // The bridge URL is signed (`?expires=…&sig=…`) and the transcript writer
+    // redacts secret-shaped query values before persisting. That produced two
+    // byte shapes for the same message — `sig=<hex>` on the candidate and
+    // `sig=***` on the stored copy — so the idempotency comparator
+    // (messagesMatchForIdempotentReplay, a strict deep-equal) declared a
+    // conflict and dropped every WeChat attachment. `mediaPath` still carries
+    // the downloaded file for the current turn; only the durable reference
+    // belongs in transcript facts.
+    const durableMediaUrl = mediaUri;
+    if (!mediaUri && bridgeMediaUrl) {
+        // Degraded path: keep the turn working, but say so loudly — this is the
+        // shape that re-introduces the idempotency conflict on replay.
+        params.logger?.warn?.(
+            `[WeChat] no core-store copy for inbound media; transcript will carry a signed bridge URL (replay may conflict)`,
+        );
+    }
     const commandText = content || "";
     const isTextSlashCommand = commandText.trimStart().startsWith("/");
     const commandAuthorized = isTextSlashCommand && isMaster;
