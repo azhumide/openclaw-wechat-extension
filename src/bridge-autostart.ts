@@ -62,10 +62,37 @@ export function resolveWechatBridgeAutostartDecision(): {
     }
 
     const serviceKind = process.env.OPENCLAW_SERVICE_KIND?.trim().toLowerCase();
-    if (serviceKind === "gateway" || serviceKind === "node") {
+    // The bridge socket must live in exactly one process. Both the gateway and
+    // the node host load this plugin, and both used to auto-start the bridge, so
+    // they raced for the singleton lock: whichever started first owned the
+    // socket, and if that was the gateway the node host — which actually runs
+    // the inbound pipeline — could never connect. Pin the bridge to the node
+    // host and make the gateway opt out unless explicitly overridden.
+    if (serviceKind === "gateway") {
+        return {
+            shouldStart: false,
+            reason: "service-kind:gateway-owns-no-bridge",
+        };
+    }
+    if (serviceKind === "node") {
         return {
             shouldStart: true,
             reason: `service-kind:${serviceKind}`,
+        };
+    }
+    // No service kind: detect the node subcommand from argv.
+    const nodeIndex = argv.lastIndexOf("node");
+    const nodeSubcommand = nodeIndex >= 0 ? argv[nodeIndex + 1] : "";
+    if (nodeIndex >= 0 && (nodeSubcommand === "run" || nodeSubcommand === "" || nodeSubcommand.startsWith("-"))) {
+        return {
+            shouldStart: true,
+            reason: "cli:node-run",
+        };
+    }
+    if (hasImplicitGatewayRun || (gatewayIndex >= 0 && gatewaySubcommand === "run")) {
+        return {
+            shouldStart: false,
+            reason: "cli:gateway-owns-no-bridge",
         };
     }
 
@@ -73,20 +100,6 @@ export function resolveWechatBridgeAutostartDecision(): {
         return {
             shouldStart: true,
             reason: "supervised-service",
-        };
-    }
-
-    if (hasImplicitGatewayRun) {
-        return {
-            shouldStart: true,
-            reason: "implicit-cli:gateway",
-        };
-    }
-
-    if (gatewayIndex >= 0 && gatewaySubcommand === "run") {
-        return {
-            shouldStart: true,
-            reason: "explicit-cli:gateway-run",
         };
     }
 
