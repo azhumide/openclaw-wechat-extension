@@ -1,5 +1,4 @@
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
-import { emptyPluginConfigSchema } from "openclaw/plugin-sdk/core";
 import {
     closeWechatBridgeResources,
     getWechatBridgeGlobalState,
@@ -11,6 +10,7 @@ import {
 } from "./src/bridge-runtime.js";
 import { maybeTriggerWechatBridgeStart } from "./src/bridge-autostart.js";
 import { wechatPlugin } from "./src/channel.js";
+import { wechatChannelConfigSchema } from "./src/channel-config-schema.js";
 import { resolveWechatExtensionConfig } from "./src/config.js";
 import {
     claimWechatToolAuthLogDedup,
@@ -45,7 +45,12 @@ const plugin = {
     id: "wechat",
     name: "WeChat",
     description: "WeChat channel plugin (WS bridge)",
-    configSchema: emptyPluginConfigSchema(),
+    // Must mirror the manifest's configSchema. An empty schema here made the CLI
+    // descriptor validator read `plugins.entries.wechat.config` against
+    // "no keys allowed" and silently skip the plugin.
+    configSchema: {
+        jsonSchema: wechatChannelConfigSchema.schema as unknown as Record<string, unknown>,
+    },
     register(api: OpenClawPluginApi) {
         try {
             api.logger.debug(`[WeChat] Registering plugin package... (PID: ${process.pid})`);
@@ -160,20 +165,50 @@ const plugin = {
             logWechatBridgeState(api, "register:init", sharedState);
 
             api.registerChannel({ plugin: wechatPlugin });
+
+            // Official teardown contract. The core never calls a plugin-level
+            // `unregister()`; cleanup must be registered here or the bridge
+            // socket, ingress poller and subagent hooks leak across reloads.
+            api.lifecycle.registerRuntimeLifecycle({
+                id: "wechat-bridge-cleanup",
+                description: "Close the WeChat bridge socket and ingress poller",
+                cleanup: ({ reason, sessionKey, runId }) => {
+                    // Session/run scoped cleanups are not ours to handle; the
+                    // bridge is process-wide state.
+                    if (sessionKey !== undefined || runId !== undefined) {
+                        return;
+                    }
+                    if (reason === "disable" || reason === "restart" || reason === "delete" || reason === "reset") {
+                        const state = getWechatBridgeGlobalState();
+                        state.boundApis.delete(api as object);
+                        state.registering = false;
+                        state.registered = false;
+                        state.duplicateRegisterCount = 0;
+                        state.lastDuplicateRegisterLogAt = 0;
+                        state.lastRecoveryAttemptAt = 0;
+                        state.lastRecoveryLogAt = 0;
+                        logWechatBridgeState(api, "runtime-lifecycle:cleanup");
+                        void closeWechatBridgeResources(api, `runtime lifecycle:${reason}`);
+                    }
+                },
+            });
+
+            // Belt-and-braces: services get an explicit stop() on host shutdown,
+            // which also covers hosts that do not fire runtime lifecycle hooks.
+            api.registerService({
+                id: "wechat-bridge-service",
+                start() {},
+                stop() {
+                    return closeWechatBridgeResources(api, "plugin service stop");
+                },
+            });
         }
     },
-    unregister(api: OpenClawPluginApi) {
-        const state = getWechatBridgeGlobalState();
-        state.boundApis.delete(api as object);
-        state.registering = false;
-        state.registered = false;
-        state.duplicateRegisterCount = 0;
-        state.lastDuplicateRegisterLogAt = 0;
-        state.lastRecoveryAttemptAt = 0;
-        state.lastRecoveryLogAt = 0;
-        logWechatBridgeState(api, "unregister:before");
-        void closeWechatBridgeResources(api, "plugin unregister");
-    }
+    // NOTE: do NOT add an `unregister()` hook. The core never invokes a
+    // plugin-level unregister — teardown goes through
+    // `api.lifecycle.registerRuntimeLifecycle` and `registerService().stop()`
+    // above. A previous `unregister()` here was dead code, which meant the
+    // bridge socket and ingress poller leaked whenever the plugin reloaded.
 };
 
 export default plugin;
