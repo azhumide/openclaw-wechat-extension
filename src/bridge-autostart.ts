@@ -62,37 +62,42 @@ export function resolveWechatBridgeAutostartDecision(): {
     }
 
     const serviceKind = process.env.OPENCLAW_SERVICE_KIND?.trim().toLowerCase();
-    // The bridge socket must live in exactly one process. Both the gateway and
-    // the node host load this plugin, and both used to auto-start the bridge, so
-    // they raced for the singleton lock: whichever started first owned the
-    // socket, and if that was the gateway the node host — which actually runs
-    // the inbound pipeline — could never connect. Pin the bridge to the node
-    // host and make the gateway opt out unless explicitly overridden.
+    // MIGRATION EXPERIMENT (2026-10-27): the bridge socket lives in exactly one
+    // process, and we are testing whether the gateway is the better home.
+    //
+    // Rationale: the node host's memory-core instance keeps dying
+    // (PluginInstanceUnavailableError on every session update), so WeChat memory
+    // writes silently stop there, while the gateway's instance is healthy. The
+    // gateway is also the lighter process for outbound.
+    //
+    // Cost to watch: the node host currently holds 11-14s writes against the
+    // agent DB; moving them into the gateway puts them in contention with
+    // Telegram's 5s busyTimeout. Revert if `lock wait failed` climbs.
     if (serviceKind === "gateway") {
         return {
-            shouldStart: false,
-            reason: "service-kind:gateway-owns-no-bridge",
+            shouldStart: true,
+            reason: "service-kind:gateway-owns-bridge",
         };
     }
     if (serviceKind === "node") {
         return {
-            shouldStart: true,
-            reason: `service-kind:${serviceKind}`,
+            shouldStart: false,
+            reason: "service-kind:node-yields-bridge",
         };
     }
-    // No service kind: detect the node subcommand from argv.
+    // No service kind: detect the subcommand from argv.
     const nodeIndex = argv.lastIndexOf("node");
     const nodeSubcommand = nodeIndex >= 0 ? argv[nodeIndex + 1] : "";
     if (nodeIndex >= 0 && (nodeSubcommand === "run" || nodeSubcommand === "" || nodeSubcommand.startsWith("-"))) {
         return {
-            shouldStart: true,
-            reason: "cli:node-run",
+            shouldStart: false,
+            reason: "cli:node-yields-bridge",
         };
     }
     if (hasImplicitGatewayRun || (gatewayIndex >= 0 && gatewaySubcommand === "run")) {
         return {
-            shouldStart: false,
-            reason: "cli:gateway-owns-no-bridge",
+            shouldStart: true,
+            reason: "cli:gateway-owns-bridge",
         };
     }
 
