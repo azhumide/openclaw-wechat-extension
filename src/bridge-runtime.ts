@@ -5,6 +5,10 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 import { resolveWechatExtensionConfig } from "./config.js";
 import {
+    createWechatIngressMonitor,
+    type WechatIngressMonitor,
+} from "./inbound-ingress.js";
+import {
     clearBridgeRuntimeState,
     getActiveBridgeSocket,
     getBridgeLastPongAt,
@@ -58,6 +62,51 @@ export type WechatBridgeInboundHandler = (
     api: OpenClawPluginApi,
     body: any,
 ) => Promise<void> | void;
+
+/**
+ * Durable ingress monitor for bridge frames, one per bridge socket owner.
+ *
+ * Created lazily on the first inbound frame and torn down with the bridge so a
+ * stopped plugin never keeps a polling queue alive.
+ */
+let bridgeIngressMonitor: WechatIngressMonitor | null = null;
+
+/** The bridge serves exactly one WeChat account per plugin instance. */
+const WECHAT_INGRESS_ACCOUNT_ID = "default";
+
+function getWechatIngressMonitor(
+    api: OpenClawPluginApi,
+    onInboundMessage: WechatBridgeInboundHandler,
+): WechatIngressMonitor | null {
+    if (bridgeIngressMonitor) {
+        return bridgeIngressMonitor;
+    }
+    bridgeIngressMonitor = createWechatIngressMonitor({
+        api,
+        accountId: WECHAT_INGRESS_ACCOUNT_ID,
+        dispatch: (body, lifecycle) => onInboundMessage(api, body),
+    });
+    bridgeIngressMonitor?.start?.();
+    if (bridgeIngressMonitor) {
+        api.logger.info?.(
+            `[WeChat Ingress] durable queue active account=${WECHAT_INGRESS_ACCOUNT_ID}`,
+        );
+    }
+    return bridgeIngressMonitor;
+}
+
+export function stopWechatIngressMonitor(reason: string): void {
+    if (!bridgeIngressMonitor) {
+        return;
+    }
+    try {
+        bridgeIngressMonitor.stop?.();
+    } catch {
+        // Stopping an already-stopped monitor is not an error worth surfacing.
+    }
+    bridgeIngressMonitor = null;
+    void reason;
+}
 
 export function getWechatBridgeGlobalState(): WechatBridgeGlobalState {
     // OpenClaw can evaluate an extension in more than one VM context during
@@ -383,6 +432,9 @@ export async function closeWechatBridgeResources(
     syncWechatBridgeModuleRefsFromState(state);
     state.closing = true;
     logWechatBridgeState(api, `close:start:${reason}`, state);
+    // Stop the ingress poller before tearing down the socket so the queue is not
+    // admitted against a dying bridge.
+    stopWechatIngressMonitor(reason);
 
     bridgeClosePromise = (async () => {
         if (bridgeHeartbeatTimer) {
@@ -452,7 +504,23 @@ function attachBridgeClientSocketHandlers(
                 return;
             }
             if (event === "inbound_message") {
-                await onInboundMessage(api, frame?.payload || {});
+                const body = (frame?.payload || {}) as Record<string, any>;
+                // Durable-first: admit the frame to the ingress queue so a bridge
+                // drop or plugin turnover cannot lose it, and so delivery runs
+                // outside the gateway root-work admission scope (the old direct
+                // `await` is what coupled WeChat turns to plugin retirement drain
+                // windows and starved memory-core into forced retirement).
+                const monitor = getWechatIngressMonitor(api, onInboundMessage);
+                if (monitor) {
+                    const admission = await monitor.receive(body);
+                    if (admission?.kind === "invalid") {
+                        api.logger.warn?.(
+                            `[WeChat Ingress] rejected frame: ${admission.message}`,
+                        );
+                    }
+                    return;
+                }
+                await onInboundMessage(api, body);
                 return;
             }
         } catch (err: any) {
