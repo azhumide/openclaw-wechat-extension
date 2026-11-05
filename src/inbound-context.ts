@@ -11,6 +11,11 @@ export type WechatInboundContext = {
     groupName?: string;
     senderId?: string;
     senderName?: string;
+    /**
+     * 微信原生昵称（微信名）。`senderName` 是“群昵称优先”的显示名；群成员设了群昵称时
+     * 两者不同，模型需要同时看到才能识别「同一个人有两个名字」。缺省时回落为 senderName。
+     */
+    senderNickname?: string;
     isGroup: boolean;
     chatType: "group" | "direct";
     isMaster: boolean;
@@ -18,6 +23,8 @@ export type WechatInboundContext = {
     upstreamMessageTraceId?: string;
     resolvedSenderId: string;
     resolvedSenderName: string;
+    /** 原生昵称（未设群昵称时与 resolvedSenderName 相同）。 */
+    resolvedSenderNickname: string;
     conversationLabel: string;
     sessionChatKey: string;
     sessionKey: string;
@@ -37,6 +44,7 @@ export function buildWechatInboundContext(params: {
         groupName,
         senderId,
         senderName,
+        senderNickname,
         isGroup: isGroupPayload,
         isMaster: isMasterPayload,
     } = params.body;
@@ -61,6 +69,9 @@ export function buildWechatInboundContext(params: {
         .find(Boolean);
     const resolvedSenderId = senderId || from;
     const resolvedSenderName = senderName || fromName || "User";
+    // 群昵称和微信原生昵称分开保存：显示优先群昵称，模型同时拿到原生昵称才能对齐身份。
+    // 桥接没给 senderNickname（老版本桥接）或没设群昵称时，两者一致。
+    const resolvedSenderNickname = senderNickname || resolvedSenderName;
     const conversationLabel = isGroup ? (groupName || fromName || from) : resolvedSenderName;
     // Direct bridge callbacks may use a delivery alias in `from`; senderId is
     // the stable WeChat identity. Keep `from` for delivery, not session state.
@@ -126,6 +137,14 @@ export function buildWechatInboundContext(params: {
         GroupSubject: isGroup ? (groupName || fromName || from) : undefined,
         senderName: resolvedSenderName,
         SenderName: resolvedSenderName,
+        senderNickname: resolvedSenderNickname,
+        SenderNickname: resolvedSenderNickname,
+        // 原生昵称走 SenderUsername：核心的 senderIdentity 会把 name + username 一起交给模型
+        // （src/auto-reply/reply/inbound-meta.ts），这样模型能同时看到「群昵称」和「微信名」，
+        // 知道是同一个人。只在两者不同（即确实设了群昵称）时才写，避免冗余。
+        // 权限侧零风险：本机 tools.toolsBySender 未配置，且 ownerAllowFrom 走 channel:id 优先匹配。
+        senderUsername: resolvedSenderNickname !== resolvedSenderName ? resolvedSenderNickname : undefined,
+        SenderUsername: resolvedSenderNickname !== resolvedSenderName ? resolvedSenderNickname : undefined,
         senderId: resolvedSenderId,
         SenderId: resolvedSenderId,
         ownerAllowFrom: isMaster ? [resolvedSenderId] : undefined,
@@ -138,6 +157,9 @@ export function buildWechatInboundContext(params: {
         WeChatAddressingInstruction: isMaster
             ? "This WeChat sender is the owner. Owner-style address terms are allowed."
             : "This WeChat sender is not the owner. Do not address this sender as Boss, boss, 主人, 老板, or 老大; use their senderName or a neutral address instead.",
+        WeChatSenderIdentity: isGroup && resolvedSenderNickname !== resolvedSenderName
+            ? `senderName="${resolvedSenderName}" is this member's group nickname (display this one); senderNickname="${resolvedSenderNickname}" is the same person's WeChat account nickname. They are ONE person, not two — never treat them as separate senders, and prefer senderName when addressing or naming them.`
+            : `senderName="${resolvedSenderName}" is this member's only known name (no separate group nickname).`,
         messageId,
         originalMsgId: upstreamMessageTraceId,
         OriginalMsgId: upstreamMessageTraceId,
@@ -238,6 +260,7 @@ export function buildWechatInboundContext(params: {
         groupName,
         senderId,
         senderName,
+        senderNickname,
         isGroup,
         chatType,
         isMaster,
@@ -245,6 +268,7 @@ export function buildWechatInboundContext(params: {
         upstreamMessageTraceId,
         resolvedSenderId,
         resolvedSenderName,
+        resolvedSenderNickname,
         conversationLabel,
         sessionChatKey,
         sessionKey,
