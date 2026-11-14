@@ -250,7 +250,24 @@ export function resolveWechatInstalledSkillCommandMatch(command: string, workdir
             continue;
         }
 
-        return { matched: false };
+        // ★ 2026-11-14 放宽：遇到「不是技能脚本」的段，跳过而不是整条否决。
+        //
+        // 旧行为是 return { matched: false }，于是下面这条完全正常的命令
+        // 因为末尾多了一个 wc 就被判为不可信、整条被拒（点歌功能因此不可用）：
+        //
+        //     python3 .../music/music_search.py "点歌晴天" > /tmp/card.txt 2>&1; \
+        //     python3 .../music/send_card.py 2>/dev/null; \
+        //     wc -c /tmp/card.txt
+        //
+        // 现在的语义（用户钦定）：技能没进黑名单 = 该技能「没有设置限制」
+        // = 它的命令应当可用。只要命令里命中了一个技能，就以该技能的权限
+        // 为准，不再因为混排了别的命令而整体拒绝。
+        //
+        // 边界：技能只在命中且不在黑名单时才真正放行，这一步由调用方
+        // （tool-auth-installed-skill.ts 的 isInstalledSkillBypass 与
+        // tool-auth-before-hook.ts 的 blockedSkillId 判定）负责。命中黑名单
+        // 技能的命令仍会被拦下，见 tests/skill-level-permission.test.ts。
+        continue;
     }
 
     return matchedSkillExec || { matched: false };
