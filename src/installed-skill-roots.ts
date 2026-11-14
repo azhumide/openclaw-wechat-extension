@@ -40,6 +40,16 @@ function getWechatSkillRootCandidates(config: ReturnType<typeof resolveWechatExt
                 return [];
             }
         }),
+        // 配置里显式声明的额外信任目录（2026-11-14 新增）。
+        //
+        // 有些技能把可执行脚本放在技能目录之外，例如 test-preview-links 的
+        // SKILL.md 让模型调 /home/rs/test-deploy/deploy.py。那种命令里没有任何
+        // 「skills/」路径，靠上面的推导永远匹配不上，于是被当普通 exec 拒绝
+        // （safe-readonly 白名单不含 cd、python3 脚本）。把这类目录写进
+        // toolAuthExtraSkillRoots 即可让它们按 installed-skill 放行。
+        ...((Array.isArray(config.toolAuthExtraSkillRoots) ? config.toolAuthExtraSkillRoots : [])
+            .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+            .filter(Boolean)),
     ]
         .map((entry) => entry && path.resolve(entry))
         .filter(Boolean);

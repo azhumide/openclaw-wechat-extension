@@ -22,6 +22,17 @@ type PartialWechatExtensionConfig = {
     toolAuthBypassByTool?: Record<string, string[]>;
     toolAuthBlockedSkills?: string[];
     toolAuthAllowInstalledSkills?: boolean;
+    /**
+     * 额外信任的技能根目录（2026-11-14 新增）。
+     *
+     * 默认只信任从 workspaceBase 推导出来的 skills 目录，于是「脚本放在
+     * 技能目录外面」的技能（例如 test-preview-links 实际用
+     * /home/rs/test-deploy/deploy.py）永远匹配不上，命令被当普通 exec 拒绝。
+     *
+     * 把这类目录写进来即可：目录内的可执行文件与脚本视同技能资产，命中
+     * 即按 installed-skill 放行。
+     */
+    toolAuthExtraSkillRoots?: string[];
     toolAuthAllowMcporterExec?: boolean;
     toolAuthAllowSafeReadonlyExec?: boolean;
     toolAuthDebugInstalledSkills?: boolean;
@@ -59,6 +70,7 @@ export type WechatExtensionConfig = {
     toolAuthBypassByTool: Record<string, string[]>;
     toolAuthBlockedSkills: string[];
     toolAuthAllowInstalledSkills: boolean;
+    toolAuthExtraSkillRoots: string[];
     toolAuthAllowMcporterExec: boolean;
     toolAuthAllowSafeReadonlyExec: boolean;
     toolAuthDebugInstalledSkills: boolean;
@@ -181,6 +193,7 @@ function sanitizeLocalConfig(raw: unknown): PartialWechatExtensionConfig {
         toolAuthBypassByTool: normalizeToolAuthBypassByTool(source.toolAuthBypassByTool),
         toolAuthBlockedSkills: normalizeStringArray(source.toolAuthBlockedSkills),
         toolAuthAllowInstalledSkills: normalizeBoolean(source.toolAuthAllowInstalledSkills),
+        toolAuthExtraSkillRoots: normalizeStringArray(source.toolAuthExtraSkillRoots),
         toolAuthAllowMcporterExec: normalizeBoolean(source.toolAuthAllowMcporterExec),
         toolAuthAllowSafeReadonlyExec: normalizeBoolean(source.toolAuthAllowSafeReadonlyExec),
         toolAuthDebugInstalledSkills: normalizeBoolean(source.toolAuthDebugInstalledSkills),
@@ -280,6 +293,10 @@ export function resolveWechatExtensionConfig(cfg: any, logger?: LoggerLike): Wec
         normalizeBoolean(root.toolAuthAllowInstalledSkills) ??
         local.toolAuthAllowInstalledSkills ??
         false;
+    const toolAuthExtraSkillRoots =
+        normalizeStringArray(root.toolAuthExtraSkillRoots) ||
+        local.toolAuthExtraSkillRoots ||
+        [];
     const toolAuthAllowMcporterExec =
         normalizeBoolean(root.toolAuthAllowMcporterExec) ??
         local.toolAuthAllowMcporterExec ??
@@ -366,6 +383,7 @@ export function resolveWechatExtensionConfig(cfg: any, logger?: LoggerLike): Wec
         toolAuthBypassByTool,
         toolAuthBlockedSkills,
         toolAuthAllowInstalledSkills,
+        toolAuthExtraSkillRoots,
         toolAuthAllowMcporterExec,
         toolAuthAllowSafeReadonlyExec,
         toolAuthDebugInstalledSkills,

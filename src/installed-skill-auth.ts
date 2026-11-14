@@ -38,12 +38,30 @@ const WECHAT_SKILL_LOCAL_EXECUTABLES = new Set([
     "npm",
     "pnpm",
     "yarn",
+    // 后台启动包装器（2026-11-14）：技能常需要「起一个常驻服务」的写法，
+    // 例如 frontend-static-deploy-preview-url 的
+    //   cd <项目> && nohup python3 -m http.server 8899 --bind 0.0.0.0 &
+    // 少了这两个，整条命令因为首 token 是 nohup 而匹配不上，
+    // 明明 cd 已在信任目录里也照样被拒。
+    //
+    // 只是名字层面的放行：真正的可执行文件仍由后面的 tokens[0] 沿着
+    // 「在技能根目录内」判定，nohup 本身不扩大可执行面。
+    "nohup",
+    "setsid",
 ]);
 const WECHAT_SKILL_MARKER_VALUES = new Set([
     "---CMD---",
     "\\n---CMD---\\n",
     "\n---CMD---\n",
 ]);
+
+/**
+ * 后台启动包装器：判定可执行面之前先剥掉。
+ *
+ * 只影响「这是什么命令」的识别，不放宽「能不能执行」——剥完之后仍按
+ * 技能根目录 / 可执行白名单逐项判定。
+ */
+const WECHAT_BACKGROUND_WRAPPERS = new Set(["nohup", "setsid"]);
 
 function resolveWechatSkillPreludeReadSegment(segment: string, workdir: string | undefined, skillRoots: string[]): {
     matched: boolean;
@@ -110,7 +128,27 @@ function resolveWechatSkillExecSegment(params: {
         return { matched: false };
     }
 
-    const execBase = normalizeWechatExecutableBase(tokens[0]);
+    // 剥掉后台启动包装器：`nohup python3 x.py &`、`setsid node y.js`。
+    //
+    // 技能经常要拉起常驻服务（前端预览、静态站、定时器等），写法必然是
+    // nohup/setsid + 真命令。若不剥，execBase 变成 "nohup"，后续所有
+    // 「在技能目录里 / 是可执行 CLI」的判定全部落空，命令被当普通 exec 拒。
+    //
+    // 只剥这两个名字，且仅剥一层：nohup 后面的东西仍要逐段过关，
+    // 不构成任意命令的免检通道。
+    let tokensForJudgement = tokens;
+    let wrapperIndex = 0;
+    while (
+        wrapperIndex < 2 &&
+        tokensForJudgement.length > 1 &&
+        WECHAT_BACKGROUND_WRAPPERS.has(normalizeWechatExecutableBase(tokensForJudgement[0]))
+    ) {
+        tokensForJudgement = tokensForJudgement.slice(1);
+        wrapperIndex += 1;
+    }
+
+    const execBase = normalizeWechatExecutableBase(tokensForJudgement[0]);
+    const execTokens = tokensForJudgement;
     if (execBase.endsWith("-wrapper") && params.skillIds.has(execBase.slice(0, -"-wrapper".length))) {
         return {
             matched: true,
@@ -120,7 +158,7 @@ function resolveWechatSkillExecSegment(params: {
         };
     }
 
-    const resolvedExecPath = resolveWechatCommandPathCandidate(tokens[0], params.workdir);
+    const resolvedExecPath = resolveWechatCommandPathCandidate(execTokens[0], params.workdir);
     if (resolvedExecPath && isWechatPathWithinRoots(resolvedExecPath, params.skillRoots)) {
         return {
             matched: true,
@@ -140,14 +178,14 @@ function resolveWechatSkillExecSegment(params: {
         return readonlyProbeMatch;
     }
 
-    const resolvedPathCandidates = tokens
+    const resolvedPathCandidates = execTokens
         .map((token) => resolveWechatCommandPathCandidate(token, params.workdir))
         .filter((entry): entry is string => Boolean(entry));
     const skillLocalPaths = resolvedPathCandidates.filter((entry) => isWechatPathWithinRoots(entry, params.skillRoots));
     const hasSkillScriptPath = skillLocalPaths.some((entry) =>
         WECHAT_SKILL_SCRIPT_EXTENSIONS.has(path.extname(entry).toLowerCase()),
     );
-    const hasInlineEvalFlag = tokens.some((token) => {
+    const hasInlineEvalFlag = execTokens.some((token) => {
         const raw = unquoteWechatShellToken(token).trim().toLowerCase();
         return raw === "-c" || raw === "-e" || raw === "--eval" || raw.startsWith("--eval=");
     });
@@ -181,6 +219,29 @@ function resolveWechatSkillExecSegment(params: {
 
     if (params.workdir && isWechatPathWithinRoots(path.resolve(params.workdir), params.skillRoots)) {
         if (WECHAT_SKILL_LOCAL_EXECUTABLES.has(execBase)) {
+            // ★ 2026-11-14 收紧：workdir 在信任根目录里，不等于可以把任意路径的
+            // 脚本丢给它执行。
+            //
+            // 反例：workdir=/home/rs/.openclaw/workspace（信任根），命令
+            //   nohup python3 /tmp/evil.py
+            // 若不检查参数，这条会被判成 skill-cwd-cli 放行——等于给了「在信任
+            // 目录里起进程 + 执行任何外部脚本」的免检通道。
+            //
+            // 规则：若参数里出现任何「指向技能目录之外的文件路径」，就拒绝。
+            // 纯 CLI（python3 -m http.server 8899）没有脚本路径，照常放行。
+            //
+            // 注意不能只查 existsSync 的路径：不存在的路径同样危险（脚本可以先
+            // 写后跑，或参数被 shell 展开）。这里按「看起来像文件路径」就判定。
+            const outsideScriptPath = execTokens
+                .slice(1)
+                .map((token) => unquoteWechatShellToken(token).trim())
+                .filter((token) => token && !token.startsWith("-"))
+                .map((token) => resolveWechatCommandPathCandidate(token, params.workdir))
+                .filter((candidate): candidate is string => Boolean(candidate))
+                .find((candidate) => !isWechatPathWithinRoots(candidate, params.skillRoots));
+            if (outsideScriptPath) {
+                return { matched: false };
+            }
             return {
                 matched: true,
                 reason: "skill-cwd-cli",
