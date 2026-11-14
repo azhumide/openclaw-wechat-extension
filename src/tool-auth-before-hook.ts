@@ -565,12 +565,13 @@ export function registerWechatToolAuthBeforeHooks(params: {
             return;
         }
 
+        const msgToolBridgeConfig = resolveConfig(api.runtime.config.current(), api.logger);
         const normalizedMessageTool = normalizeWechatMessageToolCall({
             rawParams: event.params as Record<string, unknown>,
             ctx: ctx as Record<string, unknown>,
             sessionKey: effectiveSessionKey,
             senderId: resolveWechatContextSenderId(ctx as Record<string, unknown>, event.senderId),
-            privateSendAllowedWxids: bridgeConfig.privateSendAllowedWxids,
+            privateSendAllowedWxids: msgToolBridgeConfig.privateSendAllowedWxids,
             logger: api.logger,
         });
         if (normalizedMessageTool.kind === "block") {
