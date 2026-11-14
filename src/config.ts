@@ -20,6 +20,17 @@ type PartialWechatExtensionConfig = {
     nonOwnerToolAuthTools?: string[];
     toolAuthBypassWxids?: string[];
     toolAuthBypassByTool?: Record<string, string[]>;
+    /**
+     * 谁可以在群聊里让机器人「私聊转发」给别人（2026-11-14 新增）。
+     *
+     * 留空（默认）＝ 不限制，群里任何人都可以叫它私发。
+     * 填了 wxid ＝ 只有名单内的人在群里发话时，目标才会被尊重；
+     *            其他人发话时 target 仍强制回落到当前会话。
+     *
+     * 注意这是「私发」的总开关，与 toolAuthBypassWxids（工具执行权限）无关：
+     * 主人号也可能因为媒体被硬编码打回群里，那属于 privateSend 的判定范围。
+     */
+    privateSendAllowedWxids?: string[];
     toolAuthBlockedSkills?: string[];
     toolAuthAllowInstalledSkills?: boolean;
     /**
@@ -68,6 +79,7 @@ export type WechatExtensionConfig = {
     nonOwnerToolAuthTools: string[];
     toolAuthBypassWxids: string[];
     toolAuthBypassByTool: Record<string, string[]>;
+    privateSendAllowedWxids: string[];
     toolAuthBlockedSkills: string[];
     toolAuthAllowInstalledSkills: boolean;
     toolAuthExtraSkillRoots: string[];
@@ -190,6 +202,7 @@ function sanitizeLocalConfig(raw: unknown): PartialWechatExtensionConfig {
         nonOwnerToolAuthMode: normalizeNonOwnerToolAuthMode(source.nonOwnerToolAuthMode),
         nonOwnerToolAuthTools: normalizeStringArray(source.nonOwnerToolAuthTools),
         toolAuthBypassWxids: normalizeStringArray(source.toolAuthBypassWxids),
+        privateSendAllowedWxids: normalizeStringArray(source.privateSendAllowedWxids),
         toolAuthBypassByTool: normalizeToolAuthBypassByTool(source.toolAuthBypassByTool),
         toolAuthBlockedSkills: normalizeStringArray(source.toolAuthBlockedSkills),
         toolAuthAllowInstalledSkills: normalizeBoolean(source.toolAuthAllowInstalledSkills),
@@ -285,6 +298,10 @@ export function resolveWechatExtensionConfig(cfg: any, logger?: LoggerLike): Wec
         normalizeToolAuthBypassByTool(root.toolAuthBypassByTool) ||
         local.toolAuthBypassByTool ||
         {};
+    const privateSendAllowedWxids =
+        normalizeStringArray(root.privateSendAllowedWxids) ||
+        local.privateSendAllowedWxids ||
+        [];
     const toolAuthBlockedSkills =
         normalizeStringArray(root.toolAuthBlockedSkills) ||
         local.toolAuthBlockedSkills ||
@@ -380,6 +397,7 @@ export function resolveWechatExtensionConfig(cfg: any, logger?: LoggerLike): Wec
         nonOwnerToolAuthMode,
         nonOwnerToolAuthTools,
         toolAuthBypassWxids,
+        privateSendAllowedWxids,
         toolAuthBypassByTool,
         toolAuthBlockedSkills,
         toolAuthAllowInstalledSkills,

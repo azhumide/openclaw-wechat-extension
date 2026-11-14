@@ -255,6 +255,7 @@ export function registerWechatToolAuthBeforeHooks(params: {
                         senderId: preliminaryWechatAuth.senderId,
                     }
                     : undefined,
+                privateSendAllowedWxids: bridgeConfig.privateSendAllowedWxids,
                 logger: api.logger,
             });
             if (normalizedMessageTool.kind === "block") {
@@ -569,6 +570,7 @@ export function registerWechatToolAuthBeforeHooks(params: {
             ctx: ctx as Record<string, unknown>,
             sessionKey: effectiveSessionKey,
             senderId: resolveWechatContextSenderId(ctx as Record<string, unknown>, event.senderId),
+            privateSendAllowedWxids: bridgeConfig.privateSendAllowedWxids,
             logger: api.logger,
         });
         if (normalizedMessageTool.kind === "block") {

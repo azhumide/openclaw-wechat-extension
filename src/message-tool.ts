@@ -262,6 +262,8 @@ export function buildWechatMessageToolGroupTargetPatch(params: {
         chatType?: "group" | "direct";
         senderId?: string;
     };
+    /** 留空 = 谁都能私发；填了 = 只有名单内的人发话才尊重 target。 */
+    privateSendAllowedWxids?: string[];
 }): {
     target: string;
     previousTarget?: string;
@@ -305,12 +307,43 @@ export function buildWechatMessageToolGroupTargetPatch(params: {
     if (!normalizedTarget || normalizedLower === groupTargetLower) {
         return null;
     }
+
+    // ── 私聊转发放行（2026-11-14 新增）────────────────────────────
+    //
+    // 下面是原有的三条「打回当前会话」硬规则，它们把 target 无条件覆写：
+    //   1. target === 发送者自己     (sender-direct-target)
+    //   2. target 以 wxid_ 开头      (wxid-direct-target)
+    //   3. 本次调用带媒体            (group-media-same-conversation)
+    //
+    // 第 2、3 条的本意是「别让媒体乱飞」，但用户明确点名要私发时（例如
+    // 「私发给你主人」「发给小马」），它们照样把图打回群里——这就是
+    // 群里叫机器人私发图片永远失败的根因。
+    //
+    // 现在改为：privateSendAllowedWxids 留空＝不限制（任何人都可以私发）；
+    // 填了名单＝只有名单内的人发话才尊重 target。
+    const privateSendAllowed = params.privateSendAllowedWxids ?? [];
+    const requesterId = params.senderId?.trim().toLowerCase() || params.authContext?.senderId?.trim().toLowerCase() || "";
+    const privateSendPermitted =
+        privateSendAllowed.length === 0 ||
+        (requesterId !== "" && privateSendAllowed.some((entry) => entry.trim().toLowerCase() === requesterId));
+
+    if (privateSendPermitted && normalizedLower.endsWith("@chatroom")) {
+        // 目标是另一个群：明确指定就该发过去，不做回落。
+        return null;
+    }
+    if (privateSendPermitted && normalizedLower.startsWith("wxid_")) {
+        return null;
+    }
+    if (privateSendPermitted && hasWechatMessageToolMediaIntent(params.rawParams)) {
+        return null;
+    }
+
     if (normalizedLower.endsWith("@chatroom")) {
         return null;
     }
 
     const senderId = params.senderId?.trim().toLowerCase() || params.authContext?.senderId?.trim().toLowerCase() || "";
-    if (senderId && normalizedLower === senderId) {
+    if (senderId && normalizedLower === senderId && !privateSendPermitted) {
         return {
             target: groupTarget,
             previousTarget: targetField.value,
@@ -352,6 +385,8 @@ export function normalizeWechatMessageToolCall(params: {
         chatType?: "group" | "direct";
         senderId?: string;
     };
+    /** 留空 = 谁都能私发；填了 = 只有名单内的人发话才尊重 target。 */
+    privateSendAllowedWxids?: string[];
     logger?: {
         info?: (message: string) => void;
     };
@@ -375,6 +410,7 @@ export function normalizeWechatMessageToolCall(params: {
         sessionKey: params.sessionKey,
         senderId: params.senderId,
         authContext: params.authContext,
+        privateSendAllowedWxids: params.privateSendAllowedWxids,
     });
     if (groupTargetPatch) {
         nextParams.target = groupTargetPatch.target;
