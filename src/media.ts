@@ -177,7 +177,10 @@ export async function resolveWechatInboundMedia(params: {
                 logger,
             });
             return {
-                mediaPath: dest,
+                // Prefer the core-store copy: the sandbox only stages media under
+                // ~/.openclaw/media, and `dest` (plugin tmp dir) is rejected by
+                // isAllowedSourcePath, which hard-fails the turn on 11.6+.
+                mediaPath: persisted.storePath || dest,
                 mediaType: media.mime || "application/octet-stream",
                 mediaUri: persisted.uri,
             };
@@ -201,7 +204,10 @@ export async function resolveWechatInboundMedia(params: {
                         logger,
                     });
                     return {
-                        mediaPath: dest,
+                        // Prefer the core-store copy: the sandbox only stages media under
+                // ~/.openclaw/media, and `dest` (plugin tmp dir) is rejected by
+                // isAllowedSourcePath, which hard-fails the turn on 11.6+.
+                mediaPath: persisted.storePath || dest,
                         mediaType: media.mime || response.headers.get("content-type") || "application/octet-stream",
                         mediaUri: persisted.uri,
                     };
@@ -217,7 +223,7 @@ export async function resolveWechatInboundMedia(params: {
                 logger,
             });
             return {
-                mediaPath: media.path,
+                mediaPath: persisted.storePath || media.path,
                 mediaType: media.mime || "application/octet-stream",
                 mediaUri: persisted.uri,
             };

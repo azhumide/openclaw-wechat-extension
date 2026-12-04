@@ -43,25 +43,46 @@ function buildWechatBlockedSkillIntentAliases(skillId: string): string[] {
         return [];
     }
 
-    const aliases = new Set<string>();
+    // 只保留「整串」形态：hengli-qunfang-api / hengliqunfangapi / hengli qunfang api。
+    //
+    // ★ 不再拆分出单个词元（原来的 hengli / qunfang / api）。
+    //   拆词元会命中任何恰好含有这几个字母的文本 —— 实测
+    //   密码 "Bajie@2026a2api" 里的 "api" 就把一条完全无关的消息
+    //   （「帮我注册账号」+ 一段带密码的引用）整条拦掉了，用户只看到
+    //   「没有响应」。doubao-image、music、weather 这类 skill 的
+    //   单词元别名（image / music / weather）同样会大面积误伤。
+    //
+    //   要精确命中，用户本来就会说出完整名字；按整串匹配足够，
+    //   而且「宁可漏拦、不可误拦」——误拦的表现是完全静默不回复，
+    //   排查代价极高。
     const base = normalized.replace(/-skill$/i, "");
-    const tokens = base.split(/[-_]+/).map((entry) => entry.trim()).filter(Boolean);
 
+    const aliases = new Set<string>();
     aliases.add(normalized);
     aliases.add(base);
     aliases.add(base.replace(/[-_]+/g, ""));
     aliases.add(base.replace(/[-_]+/g, " "));
 
-    for (const token of tokens) {
-        if (token === "skill" || token === "helper" || token === "tools" || token === "tool" || token === "agent") {
-            continue;
-        }
-        if (token.length >= 3 || /^\d{3,}$/.test(token)) {
-            aliases.add(token);
-        }
-    }
-
     return [...aliases].filter(Boolean);
+}
+
+/**
+ * 把「不该参与关键词匹配」的片段抹掉：URL 与密码/密钥样字符串。
+ *
+ * 用户贴一段面板地址 + 账号密码时，密码里任何字母都可能撞上 skill 别名
+ * （实测 Bajie@2026a2api 里的 api）。这些内容本身也不构成「想调用某个
+ * skill」的意图，抹掉不影响正常拦截。
+ */
+function stripNonIntentFragments(text: string): string {
+    return text
+        // URL：从协议头吞到空白
+        .replace(/https?:\/\/\S+/gi, " ")
+        // 令牌样字符串：含 @ 且带数字（Bajie@2026a2api、user@12345abc）
+        .replace(/(?<![a-z0-9])[a-z0-9._%+-]*@[a-z0-9.-]*\d[a-z0-9._-]*/gi, " ")
+        // 长串随机字符（token / key / md5 之类，24 位以上）。
+        // ★ 阈值不能太低：skill 名本身可能很长，hengli-qunfang-api 有 18 个
+        //   字符，用 {16,} 会把它一起抹掉，导致「说出完整名字反而不拦」。
+        .replace(/\b[a-z0-9_-]{24,}\b/gi, " ");
 }
 
 export function matchWechatBlockedSkillIntent(text: string | undefined, blockedSkills: Set<string>): {
@@ -69,11 +90,12 @@ export function matchWechatBlockedSkillIntent(text: string | undefined, blockedS
     skillId?: string;
     alias?: string;
 } {
-    const normalizedText = (text || "").trim().toLowerCase();
-    if (!normalizedText || blockedSkills.size === 0) {
+    const rawText = (text || "").trim().toLowerCase();
+    if (!rawText || blockedSkills.size === 0) {
         return { matched: false };
     }
 
+    const normalizedText = stripNonIntentFragments(rawText);
     const compactText = normalizedText.replace(/\s+/g, "");
     const hasSkillishContext = /插件|skill|脚本|账号|状态|进度|补跑|运行|查询|查看|看看|多少/u.test(normalizedText);
 
@@ -86,7 +108,15 @@ export function matchWechatBlockedSkillIntent(text: string | undefined, blockedS
             }
 
             const aliasCompact = trimmedAlias.replace(/\s+/g, "");
-            const containsAlias = normalizedText.includes(trimmedAlias) || compactText.includes(aliasCompact);
+            let containsAlias = normalizedText.includes(trimmedAlias) || compactText.includes(aliasCompact);
+
+            // 别名本身只有 3~5 个字母时（api / gws / gog 这类），要求它作为
+            // 独立词出现，不能埋在 a2api、bajie 这类字符串中间。
+            if (containsAlias && /^[a-z0-9]{3,5}$/.test(trimmedAlias)) {
+                const bounded = new RegExp(`(?<![a-z0-9])${trimmedAlias}(?![a-z0-9])`, "i");
+                containsAlias = bounded.test(normalizedText);
+            }
+
             if (!containsAlias) {
                 continue;
             }

@@ -34,6 +34,12 @@ export type WechatInboundContext = {
 export function buildWechatInboundContext(params: {
     body: any;
     media: WechatInboundMediaResolution;
+    /**
+     * Core-store reference for the peer's portrait (`media://inbound/<id>`).
+     * Core stores it as the session origin avatar and the Control UI renders it.
+     * Absent means "no portrait known", which is a normal state, not an error.
+     */
+    conversationAvatar?: string;
 }): WechatInboundContext {
     const {
         from,
@@ -221,6 +227,8 @@ export function buildWechatInboundContext(params: {
             },
         msgId: messageId,
         MsgId: messageId,
+        // Core reads exactly this key for the session origin avatar.
+        ConversationAvatar: params.conversationAvatar,
         mediaPath,
         MediaPath: mediaPath,
         mediaType,
