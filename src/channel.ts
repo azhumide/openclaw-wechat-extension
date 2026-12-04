@@ -13,7 +13,7 @@ import {
     getWechatRuntime,
     resolveWechatRecentDirectChatKeyForSender,
 } from "./runtime.js";
-import { hasLiveWechatBridgeClient } from "./bridge-runtime.js";
+import { hasLiveWechatBridgeClient, ensureWechatBridgeStartedForChannelStart } from "./bridge-runtime.js";
 import { resolveWechatExtensionConfig } from "./config.js";
 import {
     inferWechatRouteTargetChatType,
@@ -247,6 +247,11 @@ export const wechatPlugin: ChannelPlugin<any> = {
     configSchema: wechatChannelConfigSchema,
     gateway: {
         startAccount: async (ctx) => {
+            try {
+                await ensureWechatBridgeStartedForChannelStart();
+            } catch (err: any) {
+                ctx.log?.warn?.(`WeChat channel ${ctx.accountId} bridge start failed: ${err?.message || err}`);
+            }
             if (hasLiveWechatBridgeClient()) {
                 ctx.log?.info(`WeChat channel ${ctx.accountId} 已启动，桥接已连接。`);
             } else {

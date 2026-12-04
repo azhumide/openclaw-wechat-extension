@@ -19,6 +19,8 @@ import {
 
 let bridgeWss: WebSocketServer | null = null;
 let bridgeHeartbeatTimer: NodeJS.Timeout | null = null;
+let lastBridgeApi: OpenClawPluginApi | null = null;
+let lastBridgeInboundHandler: WechatBridgeInboundHandler | null = null;
 let bridgeClosePromise: Promise<void> | null = null;
 let bridgeClientReconnectTimer: NodeJS.Timeout | null = null;
 let bridgeReconnectWatchdogTimer: NodeJS.Timeout | null = null;
@@ -563,6 +565,7 @@ type WechatBridgeWsConfig = {
 function installBridgeHeartbeat(
     api: OpenClawPluginApi,
     state = getWechatBridgeGlobalState(),
+    onInboundMessage?: WechatBridgeInboundHandler,
 ): void {
     if (bridgeHeartbeatTimer) {
         clearInterval(bridgeHeartbeatTimer);
@@ -572,9 +575,21 @@ function installBridgeHeartbeat(
     bridgeHeartbeatTimer = setInterval(() => {
         const socket = getActiveBridgeSocket();
         if (!socket || socket.readyState !== socket.OPEN) return;
-        if (Date.now() - getBridgeLastPongAt() > 70000) {
-            api.logger.warn("[WeChat] Bridge heartbeat timeout, closing");
-            socket.close(1001, "heartbeat timeout");
+        if (Date.now() - getBridgeLastPongAt() > 30000) {
+            api.logger.warn("[WeChat] Bridge heartbeat timeout, recycling socket");
+            try {
+                socket.terminate();
+            } catch { }
+            setActiveBridgeSocket(null);
+            if (bridgeHeartbeatTimer) {
+                clearInterval(bridgeHeartbeatTimer);
+                bridgeHeartbeatTimer = null;
+            }
+            if (onInboundMessage) {
+                void releaseBridgeSingletonLock().finally(() => {
+                    scheduleBridgeClientReconnect(api, "heartbeat-timeout", onInboundMessage);
+                });
+            }
             return;
         }
         try {
@@ -582,7 +597,7 @@ function installBridgeHeartbeat(
         } catch (err: any) {
             api.logger.warn(`[WeChat] Bridge heartbeat ping failed: ${err?.message || err}`);
         }
-    }, 30000);
+    }, 10000);
 
     state.heartbeatTimer = bridgeHeartbeatTimer;
 }
@@ -738,7 +753,7 @@ async function ensureWechatBridgeStarted(
         logWechatBridgeState(api, "start:client-ready", state);
 
         const connected = await connectBridgeClient(api, wsConfig, onInboundMessage);
-        if (connected) installBridgeHeartbeat(api, state);
+        if (connected) installBridgeHeartbeat(api, state, onInboundMessage);
         syncStateFromModuleRefs(state);
         logWechatBridgeState(api, "start:heartbeat-ready", state);
     };
@@ -759,10 +774,80 @@ export function triggerWechatBridgeStart(
     api: OpenClawPluginApi,
     onInboundMessage: WechatBridgeInboundHandler,
 ): void {
+    lastBridgeApi = api;
+    lastBridgeInboundHandler = onInboundMessage;
     installBridgeReconnectWatchdog(api, onInboundMessage);
     void ensureWechatBridgeStarted(api, onInboundMessage).catch((err) => {
         handleBridgeStartFailure(api, err, onInboundMessage);
     });
+}
+
+/**
+ * Channel start runs after plugin runtime-attach. The socket opened during
+ * plugin registration is routinely orphaned a couple of seconds later: its TCP
+ * is gone but the plugin never receives the close event, so the reconnect
+ * watchdog and heartbeat keep treating it as alive. Always replace it here with
+ * a socket created in the live plugin runtime.
+ */
+/**
+ * A previous plugin context can leave the singleton lock behind with our own
+ * PID: the handle/token were lost with that context, so releaseBridgeSingletonLock
+ * cannot unlink it and every reconnect fails on EEXIST until the lock goes stale.
+ * Reclaim it when the recorded pid is this process.
+ */
+async function reclaimBridgeLockOwnedByThisProcess(wsConfig: WechatBridgeWsConfig): Promise<boolean> {
+    const lockPath = buildBridgeSingletonLockPath(wsConfig);
+    try {
+        const contents = await readFile(lockPath, "utf8");
+        const parsed = JSON.parse(contents) as { pid?: number };
+        if (parsed?.pid === process.pid) {
+            await unlink(lockPath);
+            return true;
+        }
+    } catch {
+        // Missing or malformed lock is not an error here.
+    }
+    return false;
+}
+
+export async function ensureWechatBridgeStartedForChannelStart(): Promise<void> {
+    const api = lastBridgeApi;
+    const onInboundMessage = lastBridgeInboundHandler;
+    if (!api || !onInboundMessage) return;
+
+    const runtime = api.runtime;
+    const cfg = (typeof runtime?.config?.current === "function" ? runtime.config.current() : (api as any)?.config) || {};
+    const bridgeConfig = resolveWechatExtensionConfig(cfg, api.logger);
+    const wsConfig: WechatBridgeWsConfig = {
+        host: bridgeConfig.wsHost,
+        port: bridgeConfig.wsPort,
+        path: bridgeConfig.wsPath,
+    };
+
+    const socket = getActiveBridgeSocket();
+    if (socket) {
+        api.logger.warn("[WeChat] Recycling registration-time bridge socket at channel start");
+        try {
+            socket.terminate();
+        } catch { }
+        setActiveBridgeSocket(null);
+        if (bridgeHeartbeatTimer) {
+            clearInterval(bridgeHeartbeatTimer);
+            bridgeHeartbeatTimer = null;
+        }
+    }
+
+    await releaseBridgeSingletonLock();
+    if (await reclaimBridgeLockOwnedByThisProcess(wsConfig)) {
+        api.logger.warn("[WeChat] Reclaimed stale bridge lock owned by this process");
+    }
+
+    const state = getWechatBridgeGlobalState();
+    state.clientConnecting = false;
+    state.startPromise = null;
+    initializeBridgeClientState();
+
+    await ensureWechatBridgeStarted(api, onInboundMessage);
 }
 
 export function maybeRecoverWechatBridgeOnDuplicateRegister(params: {

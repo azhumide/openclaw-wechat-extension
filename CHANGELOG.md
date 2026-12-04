@@ -1,5 +1,11 @@
 # openclaw-wechat-extension 更新日志
 
+## [v1.4.2] - 2026-12-04
+
+### 修复
+- **channel start 主动探活桥接 socket**：OpenClaw 2026.12.2 的插件启动顺序下，register 阶段建立的 bridge WS 会在 runtime-attach 后被孤立并静默断开，close 事件不触发，插件的重连看门狗把它当成仍然在线。`startAccount` 现在会发 ping 探活，2.5 秒无 pong 就 terminate 并重建连接，保证 socket 属于存活的插件运行时。
+- **heartbeat 超时改为强制回收**：超过 70 秒无 pong 时不再只调用 `close()`（对已死 socket 不生效），而是 terminate、清空 active socket、释放单例锁并重新调度连接。
+
 ## [v1.4.1] - 2026-07-02
 
 ### 修复

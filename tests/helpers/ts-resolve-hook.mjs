@@ -11,7 +11,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /** OpenClaw core checkout that owns the real plugin SDK build. */
-const HOST_DIST = process.env.OPENCLAW_HOST_DIST || "/home/rs/openclaw/dist";
+const HOST_DIST = process.env.OPENCLAW_HOST_DIST || "/home/rs/.local/openclaw-prefix/lib/node_modules/openclaw/dist";
 
 export async function resolve(specifier, context, nextResolve) {
     try {
