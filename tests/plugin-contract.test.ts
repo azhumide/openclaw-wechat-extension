@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { wechatChannelConfigSchema } from "../src/channel-config-schema.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -104,14 +105,37 @@ test("入口文件能被真实加载（拦 undefined 引用）", async () => {
     assert.equal(typeof plugin.register, "function");
 });
 
-test("入口 configSchema 覆盖 manifest 声明的配置键", () => {
+test("入口 configSchema 与 manifest 声明完全一致（不再抽查三个键）", () => {
     const m = manifest();
-    const manifestProps = Object.keys(m.configSchema?.properties ?? {});
-    assert.ok(manifestProps.length > 0, "manifest configSchema 应声明配置键");
-    // 入口 schema 指向同一份 wechatChannelConfigSchema，抽查几个关键键
-    const channelSchemaSrc = read("src/channel-config-schema.ts");
-    for (const key of ["wsHost", "wsPort", "wsPath"]) {
-        assert.ok(manifestProps.includes(key), `manifest 应声明 ${key}`);
-        assert.ok(channelSchemaSrc.includes(key), `channel schema 应声明 ${key}`);
+    const expected = Object.keys(wechatChannelConfigSchema.schema.properties ?? {}).sort();
+    const manifestProps = Object.keys(m.configSchema?.properties ?? {}).sort();
+    const channelProps = Object.keys(m.channelConfigs?.wechat?.schema?.properties ?? {}).sort();
+
+    assert.deepEqual(manifestProps, expected, "manifest.configSchema 必须与 TS schema 全量一致");
+    assert.deepEqual(channelProps, expected, "channelConfigs.wechat.schema 必须与 TS schema 全量一致");
+    assert.deepEqual(
+        m.configSchema,
+        m.channelConfigs?.wechat?.schema,
+        "两份 manifest schema 必须逐字相同，避免再次漂移",
+    );
+    assert.ok(expected.includes("accounts"), "accounts 必须在 TS schema 里声明");
+    assert.ok(expected.includes("bridgeMediaToken"), "bridgeMediaToken 不能被 manifest 漏掉");
+    assert.ok(expected.includes("nonOwnerToolAuthMode"), "tool-auth 配置不能被 manifest 漏掉");
+});
+
+test("describeMessageTool 声明了 filePath 等插件私有参数与 mediaSourceParams", async () => {
+    // The channel plugin is registered through api.registerChannel; load the
+    // exported object directly to inspect the discovery surface.
+    const { wechatPlugin } = await import("../src/channel.ts");
+    const result = wechatPlugin.actions?.describeMessageTool?.({ action: "send" } as any);
+    assert.ok(result, "describeMessageTool 必须返回发现结果");
+    assert.ok(result.actions.includes("send"));
+    const props = Object.keys(result.schema?.properties ?? {});
+    for (const key of ["filePath", "mediaUrl", "mediaUrls", "path", "fileUrl"]) {
+        assert.ok(props.includes(key), `message tool schema 应声明 ${key}`);
+    }
+    const mediaParams = result.mediaSourceParams?.send ?? [];
+    for (const key of ["media", "filePath", "mediaUrl", "mediaUrls", "path", "fileUrl", "attachments"]) {
+        assert.ok(mediaParams.includes(key), `mediaSourceParams.send 应包含 ${key}`);
     }
 });

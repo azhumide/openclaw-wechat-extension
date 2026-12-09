@@ -96,3 +96,54 @@ test("两个角色的持有判定互斥（不变量）", () => {
     });
     assert.notEqual(gatewayOwns, nodeOwns, "两个角色必须恰好一个持有桥接");
 });
+
+test("无 service kind、无 argv 线索时默认不启动（防止第三个进程抢锁）", () => {
+    withEnv(
+        {
+            OPENCLAW_SERVICE_KIND: undefined,
+            OPENCLAW_WECHAT_BRIDGE_AUTOSTART: undefined,
+            LAUNCH_JOB_LABEL: undefined,
+            LAUNCH_JOB_NAME: undefined,
+            XPC_SERVICE_NAME: undefined,
+            OPENCLAW_LAUNCHD_LABEL: undefined,
+            OPENCLAW_SYSTEMD_UNIT: undefined,
+            INVOCATION_ID: undefined,
+            SYSTEMD_EXEC_PID: undefined,
+            JOURNAL_STREAM: undefined,
+            OPENCLAW_WINDOWS_TASK_NAME: undefined,
+            OPENCLAW_SERVICE_MARKER: undefined,
+        },
+        () => {
+            const savedArgv = process.argv;
+            process.argv = ["node", "/opt/openclaw/dist/index.js"];
+            try {
+                const d = resolve();
+                assert.equal(d.shouldStart, false, "没有明确角色时绝不能启动桥接");
+                assert.equal(d.reason, "default-off");
+            } finally {
+                process.argv = savedArgv;
+            }
+        },
+    );
+});
+
+test("systemd 环境但没有 service kind 也不启动（doctor/一次性任务不应抢桥接）", () => {
+    withEnv(
+        {
+            OPENCLAW_SERVICE_KIND: undefined,
+            OPENCLAW_WECHAT_BRIDGE_AUTOSTART: undefined,
+            INVOCATION_ID: "test-invocation-id",
+        },
+        () => {
+            const savedArgv = process.argv;
+            process.argv = ["node", "/opt/openclaw/dist/index.js", "doctor"];
+            try {
+                const d = resolve();
+                assert.equal(d.shouldStart, false, "受监督的未知进程必须让出桥接");
+                assert.equal(d.reason, "supervised-service-yields-bridge");
+            } finally {
+                process.argv = savedArgv;
+            }
+        },
+    );
+});

@@ -1,5 +1,12 @@
 # openclaw-wechat-extension 更新日志
 
+## [v1.4.3] - 2026-12-09
+
+### 修复
+- **manifest schema 与源码同步**：`openclaw.plugin.json` 的 `configSchema` / `channelConfigs.wechat.schema` 改为构建时从 `src/channel-config-schema.ts` 生成，补回此前遗漏的 20 个配置键（`bridgeMediaToken`、全部 `toolAuth*`、`ownerExecBypassApproval` 等），并把 `accounts` 纳入 TS schema。新增双向全量一致性测试，防止再次漂移。
+- **message tool 媒体参数声明**：`describeMessageTool` 现在声明 `filePath` / `mediaUrl` / `mediaUrls` / `path` / `fileUrl` 插件私有参数与 `mediaSourceParams.send`，与提示词和 subagent 发送路径对齐（OpenClaw 2026.12.x 将渠道私有参数移出核心 schema）。
+- **桥接归属收紧**：删除 `supervised-service` / `default-on` 两个 `shouldStart: true` 兜底；没有明确 gateway/node 角色的进程默认不启动桥接，避免 doctor、一次性 CLI 等第三个进程抢单例锁。新增对应测试。
+
 ## [v1.4.2] - 2026-12-04
 
 ### 修复

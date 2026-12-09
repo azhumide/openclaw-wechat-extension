@@ -110,6 +110,18 @@ export const wechatChannelConfigSchema = {
                 type: "string",
                 description: "Custom message template for cancelled approval notices",
             },
+            accounts: {
+                type: "object",
+                description: "Per-account overrides keyed by account id",
+                additionalProperties: {
+                    type: "object",
+                    properties: {
+                        name: { type: "string" },
+                        enabled: { type: "boolean" },
+                        callbackUrl: { type: "string" },
+                    },
+                },
+            },
         },
     },
 };

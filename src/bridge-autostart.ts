@@ -103,14 +103,14 @@ export function resolveWechatBridgeAutostartDecision(): {
 
     if (hasWechatSupervisorHintEnv()) {
         return {
-            shouldStart: true,
-            reason: "supervised-service",
+            shouldStart: false,
+            reason: "supervised-service-yields-bridge",
         };
     }
 
     return {
-        shouldStart: true,
-        reason: "default-on",
+        shouldStart: false,
+        reason: "default-off",
     };
 }
 

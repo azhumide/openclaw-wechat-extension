@@ -1,10 +1,11 @@
 {
     "name": "@openclaw/wechat",
-    "version": "1.4.2",
+    "version": "1.4.3",
     "description": "OpenClaw WeChat channel plugin",
     "type": "module",
     "scripts": {
-        "build": "npx esbuild index.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outdir=dist",
+        "sync-manifest": "node scripts/sync-manifest-schema.mjs",
+        "build": "npm run sync-manifest && npx esbuild index.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outdir=dist",
         "test": "NODE_OPTIONS=\"--import ./tests/helpers/register.mjs\" node --test \"tests/**/*.test.ts\""
     },
     "dependencies": {

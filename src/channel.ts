@@ -212,6 +212,38 @@ function resolveWechatOutboundSessionRoute(params: ChannelOutboundSessionRoutePa
     });
 }
 
+const WECHAT_MESSAGE_TOOL_SCHEMA = {
+    properties: {
+        filePath: {
+            type: "string",
+            description: "Absolute path to a local media file to send (plugin-owned alias).",
+        },
+        mediaUrl: {
+            type: "string",
+            description: "Media URL or path to send (plugin-owned alias).",
+        },
+        mediaUrls: {
+            type: "array",
+            description: "Multiple media URLs or paths to send.",
+            items: { type: "string" },
+        },
+        path: {
+            type: "string",
+            description: "Alias for a local media path.",
+        },
+        fileUrl: {
+            type: "string",
+            description: "Alias for a media URL/path.",
+        },
+    },
+    actions: ["send"],
+    visibility: "current-channel",
+} as const;
+
+const WECHAT_MEDIA_SOURCE_PARAMS = {
+    send: ["media", "filePath", "mediaUrl", "mediaUrls", "path", "fileUrl", "attachments"],
+} as const;
+
 export const wechatPlugin: ChannelPlugin<any> = {
     id: "wechat",
     meta: {
@@ -324,6 +356,12 @@ export const wechatPlugin: ChannelPlugin<any> = {
         describeMessageTool: () => ({
             actions: ["send", "react"],
             capabilities: [],
+            // 12.6 moved channel-specific send params out of the core schema.
+            // These are the aliases our message-tool handler reads; without
+            // this contribution the model is told to use `filePath` but the
+            // tool schema never exposes it.
+            schema: WECHAT_MESSAGE_TOOL_SCHEMA as any,
+            mediaSourceParams: WECHAT_MEDIA_SOURCE_PARAMS as any,
         }),
         supportsAction: ({ action }) => action === "react",
         handleAction: handleWechatReactionAction,
