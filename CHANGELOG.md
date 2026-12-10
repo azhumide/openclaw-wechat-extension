@@ -1,5 +1,10 @@
 # openclaw-wechat-extension 更新日志
 
+## [v1.4.4] - 2026-12-10
+
+### 修复
+- **私聊 message tool 目标统一到 wxid**：模型调用 `message` 未给 `target` 时，旧逻辑回落到 `ctx.from`（桥接投递别名，如 `azhumideo`），核心会为这个别名新建一个会话，导致同一微信号出现 `direct:azhumideo` 与 `direct:wxid_...` 两个窗口。现在 direct 会话优先使用 `senderId` / `ctx.senderId` / session key 里的 wxid；显式传入昵称别名也会重写为 wxid。群聊行为不变。新增 5 条回归测试。
+
 ## [v1.4.3] - 2026-12-09
 
 ### 修复

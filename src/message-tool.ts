@@ -289,15 +289,44 @@ export function buildWechatMessageToolGroupTargetPatch(params: {
         return null;
     }
 
+    // Direct chats must be keyed by the stable WeChat id, never by the bridge
+    // delivery alias in `from` (which is the contact's display username, e.g.
+    // `azhumideo`). The core message tool creates a conversation/session for
+    // whatever target it receives; routing a direct reply to the alias used to
+    // spawn a second session window next to `direct:wxid_...`.
+    const directTarget =
+        params.senderId?.trim() ||
+        params.authContext?.senderId?.trim() ||
+        readWechatContextString(params.ctx, ["senderId", "SenderId"]) ||
+        readWechatContextNestedString(params.ctx, "author", ["id"]) ||
+        resolveWechatContextChatIdFromSessionKey(params.sessionKey) ||
+        groupTarget;
+
     const targetField = resolveWechatMessageToolTargetField(params.rawParams);
     if (!targetField.value) {
         return {
-            target: groupTarget,
+            target: chatType === "direct" ? directTarget : groupTarget,
             reason: chatType === "group" ? "missing-target" : "missing-direct-target",
         };
     }
 
     if (chatType === "direct") {
+        const normalizedTarget = (targetField.normalized || targetField.value).trim();
+        // A direct session has exactly one peer. If the model supplied an alias
+        // (or `user:alias`) instead of a wxid, canonicalize it to the stable
+        // sender id. Explicit other-person wxids and cross-group targets are
+        // still left alone for the private-send path below.
+        if (
+            normalizedTarget &&
+            !normalizedTarget.toLowerCase().startsWith("wxid_") &&
+            !normalizedTarget.toLowerCase().endsWith("@chatroom")
+        ) {
+            return {
+                target: directTarget,
+                previousTarget: targetField.value,
+                reason: "direct-alias-target",
+            };
+        }
         return null;
     }
 
