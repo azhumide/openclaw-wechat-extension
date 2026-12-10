@@ -1,5 +1,10 @@
 # openclaw-wechat-extension 更新日志
 
+## [v1.4.5] - 2026-12-10
+
+### 修复
+- **私聊 ctx 的 `from` / `OriginatingTo` 改用 wxid**：上一版只修了 message tool 的 `target`，但核心从 `ctx.from` 记录出站消息归属；`from` 仍是桥接别名（如 `azhumideo`），每次 message tool 调用仍会新建 `direct:azhumideo` 会话。现在 direct 会话的 ctx 投递 peer 统一为 `resolvedSenderId`（wxid），群聊仍用 chatroom id；`conversationLabel` 仍保留人类可读昵称。新增 3 条回归测试。
+
 ## [v1.4.4] - 2026-12-10
 
 ### 修复

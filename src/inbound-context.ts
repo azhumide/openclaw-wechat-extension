@@ -75,6 +75,14 @@ export function buildWechatInboundContext(params: {
         .find(Boolean);
     const resolvedSenderId = senderId || from;
     const resolvedSenderName = senderName || fromName || "User";
+    // The bridge's `from` is a delivery alias for direct chats (for example
+    // `azhumideo`), while `senderId` is the stable wxid. Core persists the
+    // message-tool origin from `from`; leaving the alias there made the first
+    // outbound message tool call create a second session window keyed by the
+    // alias. Use the stable id as the direct-chat peer/origin while keeping the
+    // human-readable label below.
+    const deliveryPeerId = isGroup ? from : resolvedSenderId;
+
     // 群昵称和微信原生昵称分开保存：显示优先群昵称，模型同时拿到原生昵称才能对齐身份。
     // 桥接没给 senderNickname（老版本桥接）或没设群昵称时，两者一致。
     const resolvedSenderNickname = senderNickname || resolvedSenderName;
@@ -127,7 +135,7 @@ export function buildWechatInboundContext(params: {
         accountId: accountId || "default",
         source: `wechat:${sessionChatKey}`,
         OriginatingChannel: "wechat",
-        OriginatingTo: from,
+        OriginatingTo: deliveryPeerId,
         Provider: "wechat",
         Surface: "wechat",
         peer,
@@ -172,8 +180,8 @@ export function buildWechatInboundContext(params: {
         original_msg_id: upstreamMessageTraceId,
         MessageSid: messageId,
         MessageSidFull: messageId,
-        from,
-        From: from,
+        from: deliveryPeerId,
+        From: deliveryPeerId,
         to: accountId || "default",
         To: accountId || "default",
         isGroup,
