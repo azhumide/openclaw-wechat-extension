@@ -400,7 +400,11 @@ export async function dispatchWechatReplyForInbound(params: {
             updateLastRoute: {
                 sessionKey,
                 channel: "wechat",
-                to: from,
+                // 私聊的 `from` 是桥接投递别名（如 azhumideo），不是稳定的
+                // 会话 peer；把它写进 lastRoute 会让核心为该别名新建/复用
+                // 一个 direct 会话。`sessionChatKey` 在私聊是 wxid、群聊是
+                // chatroom id，才是唯一的归属键。
+                to: sessionChatKey,
                 accountId,
                 threadId: sessionChatKey,
             },

@@ -238,6 +238,55 @@ export function registerWechatToolAuthBeforeHooks(params: {
             (event.params && typeof event.params === "object" && canonicalWechatChannelId((event.params as Record<string, unknown>).channel)),
         );
         if (
+            toolName === "dispatch_action" &&
+            hasWechatMessageContext &&
+            event.params &&
+            typeof event.params === "object"
+        ) {
+            const dispatchParams = event.params as Record<string, unknown>;
+            const nestedId = typeof dispatchParams.id === "string" ? dispatchParams.id.trim() : "";
+            const nestedArgs = dispatchParams.args;
+            if (nestedId === "message" && nestedArgs && typeof nestedArgs === "object") {
+                const normalizedNested = normalizeWechatMessageToolCall({
+                    rawParams: nestedArgs as Record<string, unknown>,
+                    ctx: ctx as Record<string, unknown>,
+                    sessionKey: effectiveSessionKey,
+                    senderId: resolveWechatContextSenderId(ctx as Record<string, unknown>, event.senderId),
+                    authContext: preliminaryWechatAuth
+                        ? {
+                            from: preliminaryWechatAuth.from,
+                            chatType: preliminaryWechatAuth.chatType,
+                            senderId: preliminaryWechatAuth.senderId,
+                        }
+                        : undefined,
+                    privateSendAllowedWxids: bridgeConfig.privateSendAllowedWxids,
+                    logger: api.logger,
+                });
+                if (normalizedNested.kind === "block") {
+                    return {
+                        block: true,
+                        blockReason: normalizedNested.blockReason,
+                    };
+                }
+                if (normalizedNested.kind === "params") {
+                    const targetArgs = nestedArgs as Record<string, unknown>;
+                    for (const key of Object.keys(targetArgs)) {
+                        if (!(key in normalizedNested.params)) {
+                            delete targetArgs[key];
+                        }
+                    }
+                    Object.assign(targetArgs, normalizedNested.params);
+                    api.logger.info(
+                        `[WeChat] Auto-normalized dispatch_action message target=${String(targetArgs.target || "")}`,
+                    );
+                    return {
+                        params: dispatchParams,
+                    };
+                }
+            }
+        }
+
+        if (
             toolName === "message" &&
             hasWechatMessageContext &&
             event.params &&

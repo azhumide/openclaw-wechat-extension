@@ -1,5 +1,25 @@
 # openclaw-wechat-extension 更新日志
 
+## [v1.4.9] - 2026-12-10
+
+### 修复
+- **tool-auth 记录改用稳定 peer**：`handleInboundMessage` 仍把 `body.from`（桥接别名）传给 `enqueueWechatInboundToolAuth`，核心 message tool 从 auth 记录里取到 `azhumideo` 并生成 `user:azhumideo` 的合成会话。现在写 `sessionChatKey`（私聊 wxid / 群聊 chatroom），入口别名不再进入 auth 记录。
+
+## [v1.4.8] - 2026-12-10
+
+### 修复
+- **入口 `from` 也统一为稳定 peer**：此前只改了 ctx，`WechatInboundContext.from` 仍返回桥接别名，后续 `enqueueWechatInboundToolAuth`、route record、头像解析都还能拿到 `azhumideo`。现在 direct 的 `from` 返回 `resolvedSenderId`（wxid），群聊仍为 chatroom id；`conversationLabel` 保留人类可读昵称。
+
+## [v1.4.7] - 2026-12-10
+
+### 修复
+- **补 dispatch_action 的嵌套 message 归一化**：模型现在通过 `dispatch_action` 调 `message`，核心在外层派发时就会按当前聊天目标解析会话；只在嵌套 `message` 上改 target 已经晚了一步。现在 before-tool hook 也拦截 `dispatch_action(id=message)`，把 `args.target` 归一为 wxid。另补 `currentChannelId` / `currentMessagingTarget` 等显式上下文，避免核心从展示名反推目标。
+
+## [v1.4.6] - 2026-12-10
+
+### 修复
+- **lastRoute 写入稳定 peer**：`dispatchChannelInboundTurn` 的 `record.updateLastRoute.to` 仍使用 `from` 别名（如 `azhumideo`），核心据此为别名建立/复用 direct 会话，导致前两版修完 target 和 ctx 后窗口仍重复。现在私聊写 `sessionChatKey`（wxid），群聊写 chatroom id。
+
 ## [v1.4.5] - 2026-12-10
 
 ### 修复

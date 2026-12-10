@@ -142,7 +142,9 @@ export async function handleInboundMessage(api: OpenClawPluginApi, body: any): P
 
     enqueueWechatInboundToolAuth({
         sessionKey,
-        from,
+        // 入口的 from 已归一为稳定 peer（私聊 wxid / 群聊 chatroom）；
+        // 这里不能再拿 body.from 的桥接别名去写 tool-auth 记录。
+        from: sessionChatKey,
         accountId: accountId || "default",
         chatType,
         conversationLabel,

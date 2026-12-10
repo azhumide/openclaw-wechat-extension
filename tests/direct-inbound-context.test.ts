@@ -29,6 +29,7 @@ test("direct: ctx origin uses the stable wxid, not the delivery alias", () => {
     assert.equal(inbound.ctx.From, WXID);
     assert.equal(inbound.ctx.OriginatingTo, WXID);
     assert.equal(inbound.ctx.msg.from.id, WXID);
+    assert.equal(inbound.from, WXID, "投递入口也应使用稳定 wxid");
 });
 
 test("direct: session key and human label stay correct", () => {

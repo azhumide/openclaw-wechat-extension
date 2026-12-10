@@ -147,6 +147,12 @@ export function buildWechatInboundContext(params: {
         },
         conversationLabel,
         ConversationLabel: conversationLabel,
+        // 核心 message tool 的隐式目标解析优先看这组 current* 字段；
+        // 私聊必须给 wxid，不能让别名从会话展示名/来源字段漏进来。
+        currentChannelProvider: "wechat",
+        currentChannelId: deliveryPeerId,
+        currentMessagingTarget: deliveryPeerId,
+        currentChatType: chatType,
         groupSubject: isGroup ? (groupName || fromName || from) : undefined,
         GroupSubject: isGroup ? (groupName || fromName || from) : undefined,
         senderName: resolvedSenderName,
@@ -268,7 +274,7 @@ export function buildWechatInboundContext(params: {
     };
 
     return {
-        from,
+        from: deliveryPeerId,
         fromName,
         content: content || "",
         accountId: accountId || "default",
