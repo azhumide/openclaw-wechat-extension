@@ -1,5 +1,10 @@
 # openclaw-wechat-extension 更新日志
 
+## [v1.4.10] - 2026-12-13
+
+### 修复
+- **durable ingress 事件未 adopt，导致同一任务被 5 分钟一次重试**：`bridge-runtime` 收到 `lifecycle` 后没有继续传给 `handleInboundMessage`，`dispatchChannelInboundTurn` 也没拿到 `turnAdoptionLifecycle`，事件永远停在 `claim→adoption`；300 秒后判 `handler-timeout`，spooled update 保留重试，同一个群任务被反复执行。现在把 lifecycle 从 ingress dispatch 一路传到核心的 `turnAdoptionLifecycle`，turn 接纳后由核心 `onAdopted` tombstone，重试链才会结束。
+
 ## [v1.4.9] - 2026-12-10
 
 ### 修复

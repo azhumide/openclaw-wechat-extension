@@ -38,10 +38,7 @@ export type WechatIngressPayload = {
 
 export type WechatIngressBody = Record<string, any>;
 
-export type WechatIngressLifecycle = Omit<
-    ChannelIngressMonitorLifecycle,
-    "onAdoptionFinalizing"
->;
+export type WechatIngressLifecycle = ChannelIngressMonitorLifecycle;
 
 export type WechatIngressDispatch = (
     body: WechatIngressBody,

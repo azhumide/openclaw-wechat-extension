@@ -3,6 +3,7 @@ import { resolveWechatConversationAvatar } from "./avatar-resolver.js";
 import { resolveWechatExtensionConfig } from "./config.js";
 import { sendWechatToolAuthNotice } from "./dedup.js";
 import { buildWechatInboundContext, buildWechatInboundLogLine } from "./inbound-context.js";
+import type { WechatIngressLifecycle } from "./inbound-ingress.js";
 import { resolveWechatInboundMedia } from "./media.js";
 import { dispatchWechatReplyForInbound } from "./reply-delivery.js";
 import { consumeWechatInteractiveReply, enqueueWechatInboundToolAuth } from "./runtime.js";
@@ -52,7 +53,11 @@ async function resolveInboundConversationAvatar(params: {
     });
 }
 
-export async function handleInboundMessage(api: OpenClawPluginApi, body: any): Promise<void> {
+export async function handleInboundMessage(
+    api: OpenClawPluginApi,
+    body: any,
+    turnAdoptionLifecycle?: WechatIngressLifecycle,
+): Promise<void> {
     const logBody = { ...body };
     if (logBody.media?.data) {
         logBody.media = { ...logBody.media, data: `[base64 data, length: ${logBody.media.data.length}]` };
@@ -179,5 +184,6 @@ export async function handleInboundMessage(api: OpenClawPluginApi, body: any): P
         cfg,
         inbound,
         sendWechatToolAuthNotice,
+        turnAdoptionLifecycle,
     });
 }

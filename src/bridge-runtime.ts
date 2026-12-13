@@ -6,6 +6,7 @@ import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 import { resolveWechatExtensionConfig } from "./config.js";
 import {
     createWechatIngressMonitor,
+    type WechatIngressLifecycle,
     type WechatIngressMonitor,
 } from "./inbound-ingress.js";
 import {
@@ -63,6 +64,7 @@ export type WechatBridgeGlobalState = {
 export type WechatBridgeInboundHandler = (
     api: OpenClawPluginApi,
     body: any,
+    lifecycle?: WechatIngressLifecycle,
 ) => Promise<void> | void;
 
 /**
@@ -86,7 +88,7 @@ function getWechatIngressMonitor(
     bridgeIngressMonitor = createWechatIngressMonitor({
         api,
         accountId: WECHAT_INGRESS_ACCOUNT_ID,
-        dispatch: (body, lifecycle) => onInboundMessage(api, body),
+        dispatch: (body, lifecycle) => onInboundMessage(api, body, lifecycle),
     });
     bridgeIngressMonitor?.start?.();
     if (bridgeIngressMonitor) {

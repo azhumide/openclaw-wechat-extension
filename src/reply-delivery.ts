@@ -4,6 +4,7 @@ import { dispatchChannelInboundTurn } from "openclaw/plugin-sdk/channel-inbound"
 import { finalizeInboundContext } from "openclaw/plugin-sdk/reply-runtime";
 import { resolveWechatExtensionConfig } from "./config.js";
 import type { WechatInboundContext } from "./inbound-context.js";
+import type { WechatIngressLifecycle } from "./inbound-ingress.js";
 import { createWechatReplyFinalBuffer } from "./reply-final-buffer.js";
 import {
     collectWechatReplyMediaCandidates,
@@ -42,12 +43,35 @@ import {
     type SendWechatToolAuthNotice,
 } from "./tool-auth-notice.js";
 
+/**
+ * Map the durable ingress claim lifecycle onto the core turn-adoption surface.
+ *
+ * 这里不 import 官方 `bindIngressLifecycleToReplyOptions`，因为插件测试替身
+ * 只提供 channel-outbound 的旧导出；这个映射就是官方实现的同构版本，字段
+ * 必须保持一致，否则核心不会在 turn 接纳后 tombstone ingress claim。
+ */
+function bindIngressLifecycleToReplyOptions(lifecycle: WechatIngressLifecycle) {
+    return {
+        turnAdoptionLifecycle: {
+            admission: "exclusive" as const,
+            onAdopted: lifecycle.onAdopted,
+            onDeferred: lifecycle.onDeferred,
+            onDeferredHeartbeat: lifecycle.onDeferredHeartbeat,
+            deferredHeartbeatIntervalMs: lifecycle.deferredHeartbeatIntervalMs,
+            onAbandoned: lifecycle.onAbandoned,
+            onDropped: lifecycle.onDropped,
+            abortSignal: lifecycle.abortSignal,
+        },
+    };
+}
+
 export async function dispatchWechatReplyForInbound(params: {
     api: OpenClawPluginApi;
     runtime: OpenClawPluginApi["runtime"];
     cfg: any;
     inbound: WechatInboundContext;
     sendWechatToolAuthNotice: SendWechatToolAuthNotice;
+    turnAdoptionLifecycle?: WechatIngressLifecycle;
 }): Promise<void> {
     const {
         api,
@@ -55,6 +79,7 @@ export async function dispatchWechatReplyForInbound(params: {
         cfg,
         inbound,
         sendWechatToolAuthNotice,
+        turnAdoptionLifecycle,
     } = params;
     const {
         accountId,
@@ -392,6 +417,13 @@ export async function dispatchWechatReplyForInbound(params: {
             sessionKey,
         },
         ctxPayload: finalizeInboundContext(ctx) as any,
+        // 把 durable ingress 的 claim 生命周期交给核心：核心在 turn 被接纳时
+        // 调 onAdopted，队列才会 tombstone 这条事件。之前这里没传，事件永远
+        // 停在 claim→adoption，300s 后被判 handler-timeout 并重试，同一个
+        // 任务就会被反复执行。
+        ...(turnAdoptionLifecycle
+            ? bindIngressLifecycleToReplyOptions(turnAdoptionLifecycle)
+            : {}),
         // DB 启动检查期记录会拒绝；官方渠道用这个退避重试让慢启动期间的消息不丢。
         sessionInitRetry: {
             delaysMs: [250, 1_000, 2_500],
