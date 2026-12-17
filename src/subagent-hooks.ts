@@ -30,6 +30,9 @@ const wechatSubagentCompletionDirectDeliveryRecords = new Map<string, {
     fallbackText?: string;
     textSentAt?: number;
 }>();
+const WECHAT_REQUESTER_SETTLE_RUN_PREFIX = "announce:requester-settle:";
+const wechatRequesterSettleMessageToolSucceededRuns = new Map<string, number>();
+const wechatRequesterSettleDirectSentRuns = new Map<string, number>();
 
 const WECHAT_MESSAGE_TOOL_COMPLETION_CONTEXT = [
     "## WeChat Completion Delivery",
@@ -59,6 +62,16 @@ function pruneWechatSubagentCompletionClaims(now = Date.now()) {
     for (const [runId, record] of wechatSubagentCompletionDirectDeliveryRecords) {
         if (now - record.deliveredAt > WECHAT_SUBAGENT_COMPLETION_DIRECT_TTL_MS) {
             wechatSubagentCompletionDirectDeliveryRecords.delete(runId);
+        }
+    }
+    for (const [runId, at] of wechatRequesterSettleMessageToolSucceededRuns) {
+        if (now - at > WECHAT_SUBAGENT_COMPLETION_DIRECT_TTL_MS) {
+            wechatRequesterSettleMessageToolSucceededRuns.delete(runId);
+        }
+    }
+    for (const [runId, at] of wechatRequesterSettleDirectSentRuns) {
+        if (now - at > WECHAT_SUBAGENT_COMPLETION_DIRECT_TTL_MS) {
+            wechatRequesterSettleDirectSentRuns.delete(runId);
         }
     }
 }
@@ -139,6 +152,65 @@ function getWechatSubagentCompletionDirectDeliveryRecord(runId: unknown): {
     }
     const record = wechatSubagentCompletionDirectDeliveryRecords.get(childRunId);
     return record ? { childRunId, record } : undefined;
+}
+
+function isWechatRequesterSettleRunId(runId: unknown): runId is string {
+    return typeof runId === "string" && runId.trim().startsWith(WECHAT_REQUESTER_SETTLE_RUN_PREFIX);
+}
+
+function rememberWechatRequesterSettleMessageToolSucceeded(runId: string): void {
+    pruneWechatSubagentCompletionClaims();
+    wechatRequesterSettleMessageToolSucceededRuns.set(runId, Date.now());
+}
+
+function wasWechatRequesterSettleMessageToolSucceeded(runId: string): boolean {
+    pruneWechatSubagentCompletionClaims();
+    return wechatRequesterSettleMessageToolSucceededRuns.has(runId);
+}
+
+function rememberWechatRequesterSettleDirectSent(runId: string): void {
+    pruneWechatSubagentCompletionClaims();
+    wechatRequesterSettleDirectSentRuns.set(runId, Date.now());
+}
+
+function forgetWechatRequesterSettleDirectSent(runId: string): void {
+    wechatRequesterSettleDirectSentRuns.delete(runId);
+}
+
+function wasWechatRequesterSettleDirectSent(runId: string): boolean {
+    pruneWechatSubagentCompletionClaims();
+    return wechatRequesterSettleDirectSentRuns.has(runId);
+}
+
+function resolveWechatGroupTargetFromSessionKey(sessionKey: string | undefined): string | undefined {
+    const trimmed = sessionKey?.trim();
+    if (!trimmed) {
+        return undefined;
+    }
+    const marker = ":wechat:group:";
+    const markerIndex = trimmed.toLowerCase().indexOf(marker);
+    if (markerIndex < 0) {
+        return undefined;
+    }
+    const target = trimmed.slice(markerIndex + marker.length).trim();
+    return target.endsWith("@chatroom") ? target : undefined;
+}
+
+function isWechatGroupMessageToolOnly(cfg: unknown): boolean {
+    const messages = (cfg as { messages?: { groupChat?: { visibleReplies?: unknown } } } | undefined)?.messages;
+    const visibleReplies = messages?.groupChat?.visibleReplies;
+    return visibleReplies === "message_tool" || visibleReplies === false;
+}
+
+function cleanWechatRequesterSettleFinalText(text: string | undefined): string | undefined {
+    const trimmed = (text || "").trim();
+    if (!trimmed || trimmed.toUpperCase() === WECHAT_SILENT_REPLY_TOKEN) {
+        return undefined;
+    }
+    if (/OpenClaw runtime context|Internal task completion event|completion agent did not/i.test(trimmed)) {
+        return undefined;
+    }
+    return trimmed;
 }
 
 function sanitizeWechatMediaRef(value: string): string {
@@ -686,6 +758,80 @@ async function maybeDeliverWechatAnnounceFinalTextDirectly(params: {
     return true;
 }
 
+/**
+ * requester-settle 唤醒回合（sessions_yield 后的父会话续跑）没有
+ * trustedTurnContext 的 currentChannelProvider/currentMessagingTarget，
+ * 核心 message 工具会以 "Completion source replies require an authoritative
+ * current conversation" 拒绝。群聊 visibleReplies=message_tool 时不会自动
+ * 投递最终文本，结果只剩在会话里、网页能看到，微信群里收不到。
+ * 这里在群聊 message_tool 模式下，若本轮没有成功发过 message 工具，就直接
+ * 用插件 outbound 补发最终文本。
+ */
+async function maybeDeliverWechatRequesterSettleFinalTextDirectly(params: {
+    api: OpenClawPluginApi;
+    event: {
+        runId?: unknown;
+        sessionKey?: unknown;
+        lastAssistantMessage?: unknown;
+        messages?: unknown[];
+    };
+    ctx: Record<string, unknown>;
+}): Promise<boolean> {
+    const runId =
+        normalizeWechatNonEmptyString(params.ctx.runId) ||
+        normalizeWechatNonEmptyString(params.event.runId);
+    if (!isWechatRequesterSettleRunId(runId)) {
+        return false;
+    }
+    if (
+        wasWechatRequesterSettleDirectSent(runId) ||
+        wasWechatRequesterSettleMessageToolSucceeded(runId)
+    ) {
+        return false;
+    }
+    const sessionKey = resolveWechatContextSessionKey({
+        sessionKey: params.event.sessionKey,
+        ...params.ctx,
+    });
+    const target = resolveWechatGroupTargetFromSessionKey(sessionKey);
+    if (!target) {
+        return false;
+    }
+    const cfg = params.api.runtime.config.current();
+    if (!isWechatGroupMessageToolOnly(cfg)) {
+        return false;
+    }
+    const finalText = cleanWechatRequesterSettleFinalText(
+        normalizeWechatNonEmptyString(params.event.lastAssistantMessage) ||
+        extractWechatLatestAssistantText(params.event.messages),
+    );
+    if (!finalText || !wechatPlugin.outbound?.sendText) {
+        return false;
+    }
+
+    rememberWechatRequesterSettleDirectSent(runId);
+    const result = await wechatPlugin.outbound.sendText({
+        to: target,
+        text: finalText,
+        accountId: "default",
+        cfg,
+    } as any);
+    if (result?.ok === false) {
+        forgetWechatRequesterSettleDirectSent(runId);
+        params.api.logger.warn?.(
+            `[WeChat] Direct requester-settle final text send failed runId=${runId} ` +
+            `to=${summarizeWechatTextForLog(target, 120)} ` +
+            `error=${result.error?.message || result.error || "unknown"}`,
+        );
+        return false;
+    }
+    params.api.logger.info(
+        `[WeChat] Delivered requester-settle final text directly via plugin runId=${runId}` +
+        ` to=${summarizeWechatTextForLog(target, 120)}`,
+    );
+    return true;
+}
+
 export function registerWechatSubagentLifecycleHooks(api: OpenClawPluginApi): void {
     api.on("agent_end", async (event, ctx) => {
         await maybeDeliverWechatAnnounceFinalTextDirectly({
@@ -693,9 +839,28 @@ export function registerWechatSubagentLifecycleHooks(api: OpenClawPluginApi): vo
             event,
             ctx: ctx as Record<string, unknown>,
         });
+        await maybeDeliverWechatRequesterSettleFinalTextDirectly({
+            api,
+            event,
+            ctx: ctx as Record<string, unknown>,
+        });
         if (ctx.runId) {
             clearWechatToolAuthForRun(ctx.runId);
         }
+    }, { priority: 100 });
+
+    api.on("after_tool_call", (event: { toolName?: unknown; error?: unknown }, ctx: { runId?: unknown }) => {
+        const runId = normalizeWechatNonEmptyString(ctx.runId);
+        if (!isWechatRequesterSettleRunId(runId)) {
+            return;
+        }
+        if (normalizeWechatToolName(event.toolName) !== "message") {
+            return;
+        }
+        if (event.error) {
+            return;
+        }
+        rememberWechatRequesterSettleMessageToolSucceeded(runId);
     }, { priority: 100 });
 
     api.on("before_prompt_build", (event, ctx) => {
@@ -727,6 +892,17 @@ export function registerWechatSubagentLifecycleHooks(api: OpenClawPluginApi): vo
             return {
                 action: "finalize" as const,
                 reason: "WeChat announce final text was delivered directly by the plugin.",
+            };
+        }
+        const deliveredRequesterSettleText = await maybeDeliverWechatRequesterSettleFinalTextDirectly({
+            api,
+            event,
+            ctx: ctx as Record<string, unknown>,
+        });
+        if (deliveredRequesterSettleText) {
+            return {
+                action: "finalize" as const,
+                reason: "WeChat requester-settle final text was delivered directly by the plugin.",
             };
         }
         const decision = shouldReviseWechatCompletionFinalize(

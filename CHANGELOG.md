@@ -1,5 +1,10 @@
 # openclaw-wechat-extension 更新日志
 
+## [v1.4.11] - 2026-12-17
+
+### 修复
+- **requester-settle 续跑回合的最终回复发不到微信群**：`sessions_yield` 后子代理结束/失败时，核心用 `announce:requester-settle:...` 唤醒父会话。该回合没有 `trustedTurnContext` 的 `currentChannelProvider/currentMessagingTarget`，核心 `message` 工具会以 `Completion source replies require an authoritative current conversation` 拒绝；群聊 `visibleReplies=message_tool` 时又不会自动投递最终文本，于是答案只留在会话里、网页能看到，微信群里收不到。现在插件在群聊 `message_tool` 模式下检测 requester-settle 回合：若本轮没有成功发过 `message` 工具，就用插件 outbound 直接补发最终文本；已成功发送的回合不重复。
+
 ## [v1.4.10] - 2026-12-13
 
 ### 修复
