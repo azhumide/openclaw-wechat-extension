@@ -65,6 +65,14 @@ function bindIngressLifecycleToReplyOptions(lifecycle: WechatIngressLifecycle) {
     };
 }
 
+function isWechatGroupMessageToolOnly(cfg: any, chatType: string): boolean {
+    if (chatType !== "group") {
+        return false;
+    }
+    const visibleReplies = cfg?.messages?.groupChat?.visibleReplies;
+    return visibleReplies === "message_tool" || visibleReplies === false;
+}
+
 export async function dispatchWechatReplyForInbound(params: {
     api: OpenClawPluginApi;
     runtime: OpenClawPluginApi["runtime"];
@@ -94,6 +102,7 @@ export async function dispatchWechatReplyForInbound(params: {
         sessionChatKey,
         upstreamMessageTraceId,
     } = inbound;
+    const groupMessageToolOnly = isWechatGroupMessageToolOnly(cfg, chatType);
 
     let cumulativeSentText = "";
     let turnTextSeen = "";
@@ -131,6 +140,12 @@ export async function dispatchWechatReplyForInbound(params: {
     });
 
     const deliverWechatReply = async (...args: any[]) => {
+        if (groupMessageToolOnly) {
+            // 群聊 message_tool 模式：message 工具是唯一可见回复出口。
+            // 核心若仍回调自动投递（历史 final/partial），直接声明未发送，
+            // 避免“海报已发到群里”这类收尾文本被二次发出。
+            return suppressWechatDelivery();
+        }
         const bridgeConfig = resolveWechatExtensionConfig(cfg, api.logger);
         const replyAuthContext = {
             from,
@@ -460,7 +475,10 @@ export async function dispatchWechatReplyForInbound(params: {
             },
         },
         replyOptions: {
-            sourceReplyDeliveryMode: "automatic",
+            // 群聊 visibleReplies=message_tool 时，最终可见文本必须由 message 工具发；
+            // 这里若硬编码 automatic，会在工具已发海报/文字后又把“已发送到群里”的
+            // 收尾文本再发一遍。让核心按配置解析：群聊 message_tool_only、私聊 automatic。
+            sourceReplyDeliveryMode: groupMessageToolOnly ? "message_tool_only" : "automatic",
             onPartialReply: (payload) => {
                 const txt = readWechatPartialReplyText(payload);
                 if (txt) {
@@ -486,6 +504,10 @@ export async function dispatchWechatReplyForInbound(params: {
             `[WeChat] Skipping fallback partial reply after tool-auth block session=${sessionKey} ` +
             `trace=${replyMediaDispatchId}`,
         );
+    } else if (groupMessageToolOnly) {
+        // 群聊 message_tool 模式：可见文本由 message 工具负责；不要再从
+        // onPartialReply 的收尾文本兜底发送，否则会在工具消息后再补一条
+        // “已发送到群里 / 海报已发到群里”之类的重复收尾。
     } else {
         cumulativeSentText = await sendWechatFallbackPartialReplyText({
             turnTextSeen,

@@ -1,6 +1,6 @@
 {
     "name": "@openclaw/wechat",
-    "version": "1.4.11",
+    "version": "1.4.12",
     "description": "OpenClaw WeChat channel plugin",
     "type": "module",
     "scripts": {

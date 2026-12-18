@@ -1,5 +1,10 @@
 # openclaw-wechat-extension 更新日志
 
+## [v1.4.12] - 2026-12-18
+
+### 修复
+- **群聊 message_tool 模式下重复发送收尾文本**：`reply-delivery` 把 `sourceReplyDeliveryMode` 硬编码为 `automatic`，导致群聊里 `message` 工具已经发完海报/正文后，核心又把模型收尾文本（“海报已发到群里……”“已发送到群聊”）作为 final 自动发一遍。现在按 `messages.groupChat.visibleReplies=message_tool` 显式使用 `message_tool_only`，并跳过群聊的自动 final/partial 兜底；私聊仍保持 automatic。
+
 ## [v1.4.11] - 2026-12-17
 
 ### 修复
